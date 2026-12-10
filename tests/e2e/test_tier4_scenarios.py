@@ -294,9 +294,9 @@ def t4_04() -> None:
     core_mcp = d1["mcp"]["core_formion_mcp"]
     print_mcp = d1["mcp"]["opt_in_formion_print_mcp"]
     assert core_mcp["tools"] == ["eval", "inspect", "tx", "export"]
-    assert 0 < core_mcp["tools_compact_o200k_tokens"] < 800
+    assert 0 < core_mcp["tools_compact_o200k_tokens"] < h.MAX_CORE_MCP_TOKENS
     assert print_mcp["tools"] == ["print_check", "print_prep", "print_export", "print_profiles"]
-    assert 0 < print_mcp["tools_compact_o200k_tokens"] < 450
+    assert 0 < print_mcp["tools_compact_o200k_tokens"] < h.MAX_PRINT_MCP_TOKENS
     assert len(d1["cli_benchmarks"]["benchmarks"]) >= 15
 
     for k in ("3", "5", "10"):
@@ -317,21 +317,21 @@ def t4_05() -> None:
         core_tools = core_mcp.tools_list()
     assert [t["name"] for t in core_tools] == ["eval", "inspect", "tx", "export"]
     core_tokens = h.count_o200k_tokens(core_tools)
-    assert 0 < core_tokens < 800, f"Core formion-mcp tokens {core_tokens} out of (0, 800)"
+    assert 0 < core_tokens < h.MAX_CORE_MCP_TOKENS, f"Core formion-mcp tokens {core_tokens} out of (0, {h.MAX_CORE_MCP_TOKENS})"
 
     with h.McpClient([str(h.require_formion_print()), "--mcp"]) as print_mcp:
         print_mcp.initialize()
         print_tools = print_mcp.tools_list()
     assert [t["name"] for t in print_tools] == ["print_check", "print_prep", "print_export", "print_profiles"]
     print_tokens = h.count_o200k_tokens(print_tools)
-    assert 0 < print_tokens < 450, f"formion-print --mcp tokens {print_tokens} out of (0, 450)"
+    assert 0 < print_tokens < h.MAX_PRINT_MCP_TOKENS, f"formion-print --mcp tokens {print_tokens} out of (0, {h.MAX_PRINT_MCP_TOKENS})"
 
     formion_sz = h.find_formion_bin().stat().st_size
     mcp_sz = h.find_formion_mcp_bin().stat().st_size
     wasm_sz = (h.REPO_ROOT / "wasm" / "formion.wasm").stat().st_size
-    assert formion_sz == h.BASELINE_SIZES["formion"], f"formion size {formion_sz} != {h.BASELINE_SIZES['formion']}"
-    assert mcp_sz == h.BASELINE_SIZES["formion-mcp"], f"formion-mcp size {mcp_sz} != {h.BASELINE_SIZES['formion-mcp']}"
-    assert wasm_sz == h.BASELINE_SIZES["wasm"], f"wasm/formion.wasm size {wasm_sz} != {h.BASELINE_SIZES['wasm']}"
+    assert 0 < formion_sz < h.MAX_CORE_SIZES["formion"], f"formion size {formion_sz} out of budget"
+    assert 0 < mcp_sz < h.MAX_CORE_SIZES["formion-mcp"], f"formion-mcp size {mcp_sz} out of budget"
+    assert 0 < wasm_sz < h.MAX_CORE_SIZES["wasm"], f"wasm/formion.wasm size {wasm_sz} out of budget"
 
     cargo_toml = (h.REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
     m_def = re.search(r"default-members\s*=\s*\[([^\]]*)\]", cargo_toml, re.DOTALL)

@@ -457,3 +457,244 @@ fn anim_clearance_flush_start_collision_instances_and_same_name_group() {
         "f32::MAX timestamp ULP bump must return Err instead of emitting +Inf/null"
     );
 }
+
+#[test]
+fn non_finite_pose_sweeps_and_exporters_reject_overflow_cleanly() {
+    use formion_core::export::{
+        write_3mf_bytes_with_unit, write_obj_bytes, write_scene_3mf_bytes_with_unit,
+        write_scene_obj_bytes, write_scene_step_bytes_with_unit, write_step_bytes_with_unit,
+        write_stl_binary_bytes,
+    };
+    use formion_core::spatial::{slide_clearance, swing_clearance};
+    use formion_core::Unit;
+
+    // 1. Animation pose overflow (`10.0 * 1e308 -> Inf`) rejected in scene_at, merged_scene_mesh_at, anim_clearance
+    let mut s = Scene::new();
+    s.set_part("a", make_box(10.0, 10.0, 10.0, 1)).unwrap();
+    let mut b = make_box(2.0, 2.0, 2.0, 2);
+    b.translate(Vec3::new(30.0, 0.0, 0.0));
+    s.set_part("b", b).unwrap();
+    s.add_anim_track(
+        "blowup",
+        AnimTrack::new(
+            "a",
+            AnimChannel::Scale,
+            AnimInterp::Linear,
+            vec![
+                AnimKeyframe { time: 0.0, value: [1.0, 1.0, 1.0] },
+                AnimKeyframe { time: 1.0, value: [1e308, 1.0, 1.0] },
+            ],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(s.scene_at(Some("blowup"), 1.0).is_err(), "scene_at must reject Inf vertices");
+    assert!(
+        s.merged_scene_mesh_at(Some("blowup"), 1.0).is_err(),
+        "merged_scene_mesh_at must reject Inf vertices"
+    );
+    assert!(
+        s.anim_clearance(Some("blowup"), None, 4).is_err(),
+        "anim_clearance must reject Inf vertices instead of returning CLEAR"
+    );
+
+    // 1b. Smooth interpolation across [-1e308, 1e308] never overflows to Inf-Inf=NaN, and NaN Trs is never identity
+    let nan_trs = formion_core::instancing::Trs {
+        translation: [f64::NAN, 0.0, 0.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0, 1.0, 1.0],
+    };
+    assert!(!nan_trs.is_finite());
+    assert!(!nan_trs.is_identity(), "NaN Trs must never masquerade as identity");
+    let smooth_huge = AnimTrack::new(
+        "a",
+        AnimChannel::Translation,
+        AnimInterp::Smooth,
+        vec![
+            AnimKeyframe { time: 0.0, value: [-1e308, 0.0, 0.0] },
+            AnimKeyframe { time: 1.0, value: [1e308, 0.0, 0.0] },
+        ],
+    )
+    .unwrap();
+    let baked = smooth_huge.bake();
+    match &baked.values {
+        formion_core::anim::BakedChannelValues::Vec3(vs) => {
+            for v in vs {
+                assert!(
+                    v.iter().all(|c| c.is_finite()),
+                    "overflow-safe lerp must keep baked smoothstep values finite: {v:?}"
+                );
+            }
+        }
+        _ => panic!("expected Vec3 baked values for Translation track"),
+    }
+
+    // 2. Kinematic sweeps reject precision-collapsing origins/distances (including micro-scale parts)
+    // and safely pre-scale huge finite axis/dir vectors instead of collapsing them to Vec3::ZERO.
+    let ma = make_box(10.0, 10.0, 10.0, 1);
+    let mut mb = make_box(2.0, 2.0, 2.0, 2);
+    mb.translate(Vec3::new(5.0, 0.0, 0.0));
+    assert!(
+        swing_clearance(&ma, &mb, Vec3::new(1e308, 0.0, 0.0), Vec3::Z, 90.0, 8, 0.0).is_err(),
+        "swing_clearance must reject catastrophic origin overflow"
+    );
+    assert!(
+        slide_clearance(&ma, &mb, Vec3::X, 1e308, 8, 0.0).is_err(),
+        "slide_clearance must reject catastrophic distance overflow"
+    );
+    let micro_a = make_box(1e-5, 1e-5, 1e-5, 1);
+    let micro_b = make_box(1e-5, 1e-5, 1e-5, 2);
+    assert!(
+        slide_clearance(&micro_a, &micro_b, Vec3::X, 1e11, 4, 0.0).is_err(),
+        "slide_clearance must reject precision-destroying travel relative to micro-scale part"
+    );
+    assert!(
+        swing_clearance(&micro_a, &micro_b, Vec3::new(1e11, 0.0, 0.0), Vec3::Z, 45.0, 4, 0.0).is_err(),
+        "swing_clearance must reject precision-destroying origin relative to micro-scale part"
+    );
+    let mut sep_b = make_box(2.0, 2.0, 2.0, 2);
+    sep_b.translate(Vec3::new(10.0, 0.0, 0.0));
+    let huge_dir_rep = slide_clearance(&ma, &sep_b, Vec3::new(1e200, 0.0, 0.0), 10.0, 8, 0.0).unwrap();
+    assert!(!huge_dir_rep.clear, "huge finite dir (1e200,0,0) must normalize cleanly and detect collision");
+
+    // 3. All mesh exporters & SVG reject non-finite vertices, and STL/GLB reject f32 overflow
+    let mut bad = make_box(2.0, 2.0, 2.0, 1);
+    bad.verts[0].x = f64::INFINITY;
+    assert!(write_stl_binary_bytes(&bad).is_err());
+    assert!(write_obj_bytes(&bad).is_err());
+    assert!(write_scene_obj_bytes(&[("bad", &bad)]).is_err());
+    assert!(write_3mf_bytes_with_unit(&bad, Unit::Millimeter).is_err());
+    assert!(write_scene_3mf_bytes_with_unit(&[("bad", &bad)], Unit::Millimeter).is_err());
+    assert!(write_step_bytes_with_unit(&bad, Unit::Millimeter).is_err());
+    assert!(write_scene_step_bytes_with_unit(&[("bad", &bad)], Unit::Millimeter).is_err());
+    assert!(formion_core::export::write_glb_bytes_with_unit(&bad, true, Unit::Millimeter).is_err());
+    assert!(formion_core::render::render_blueprint_svg_string_with_unit(&bad, "bad", Unit::Millimeter).is_err());
+
+    let mut huge_f32 = make_box(2.0, 2.0, 2.0, 1);
+    huge_f32.verts[0].x = 1e100;
+    assert!(
+        write_stl_binary_bytes(&huge_f32).is_err(),
+        "binary STL must reject coordinates that overflow f32"
+    );
+    assert!(
+        formion_core::export::write_glb_bytes_with_unit(&huge_f32, true, Unit::Millimeter).is_err(),
+        "GLB must reject coordinates that overflow f32"
+    );
+    let mut huge_inst_scene = Scene::new();
+    huge_inst_scene
+        .add_instances(
+            "far_away",
+            make_box(2.0, 2.0, 2.0, 1),
+            vec![formion_core::instancing::Trs {
+                translation: [1e100, 0.0, 0.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0, 1.0, 1.0],
+            }],
+            None,
+        )
+        .unwrap();
+    assert!(
+        huge_inst_scene.export_scene_bytes("glb").is_err(),
+        "GLB scene export must reject node TRS overflowing f32 instead of emitting JSON null"
+    );
+}
+
+#[test]
+fn bisect_and_multipart_section_preserve_per_part_cut_cap_materials() {
+    use formion_core::remesh::bisect_mesh;
+    use formion_core::Material;
+
+    // 1. Single multi-material mesh: walls use non-zero mat_id=1; bisect_cap must inherit it!
+    let mut m = make_box(10.0, 10.0, 10.0, 1);
+    m.materials.push(Material {
+        name: "gold".into(),
+        color: [0.9, 0.72, 0.25, 1.0],
+        ..Default::default()
+    });
+    m.materials.push(Material {
+        name: "teal".into(),
+        color: [0.2, 0.6, 0.65, 1.0],
+        metallic: 0.2,
+        roughness: 0.5,
+        ..Default::default()
+    });
+    let teal_id = (m.materials.len() - 1) as u16;
+    assert_ne!(teal_id, 0, "second material should occupy non-zero slot");
+    for f in &mut m.faces {
+        f.mat_id = teal_id;
+    }
+    let cut = bisect_mesh(&m, Vec3::Z, 0.0, false, 2).unwrap();
+    let cap_faces: Vec<_> = cut
+        .faces
+        .iter()
+        .filter(|f| f.tags.iter().any(|t| t == "bisect_cap"))
+        .collect();
+    assert!(!cap_faces.is_empty(), "expected bisect_cap faces");
+    assert!(
+        cap_faces.iter().all(|f| f.mat_id == teal_id),
+        "bisect_cap faces must inherit loop mat_id ({teal_id}), got {:?}",
+        cap_faces.iter().map(|f| f.mat_id).collect::<Vec<_>>()
+    );
+
+    // 2. Multi-part scene section cutaway renders distinct PNGs vs solid and preserves per-part materials
+    let mut scene = Scene::new();
+    let mut core = make_cylinder(3.0, 10.0, 24, 1);
+    core.assign_material(
+        Material {
+            name: "gold".into(),
+            color: [0.9, 0.72, 0.25, 1.0],
+            ..Default::default()
+        },
+        None,
+    );
+    let mut housing = formion_core::ops::shell_solid(&make_box(30.0, 20.0, 16.0, 2), 2.5, false, 3).unwrap();
+    housing.assign_material(
+        Material {
+            name: "teal".into(),
+            color: [0.2, 0.6, 0.65, 1.0],
+            ..Default::default()
+        },
+        None,
+    );
+    scene.set_part("core", core).unwrap();
+    scene.set_part("housing", housing).unwrap();
+    let iso_png = scene.render_preview_scene_view_bytes(256, "iso").unwrap();
+    let sec_png = scene.render_preview_scene_view_bytes(256, "section").unwrap();
+    assert!(sec_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_ne!(sec_png, iso_png, "section cutaway must differ from solid iso render");
+
+    // Verify file-output API (`render_preview_scene_view`) produces byte-identical per-part cutaway
+    let tmp_png = std::env::temp_dir().join(format!("formion_sec_parity_{}.png", std::process::id()));
+    scene.render_preview_scene_view(&tmp_png, 256, "section").unwrap();
+    let file_png = std::fs::read(&tmp_png).unwrap();
+    let _ = std::fs::remove_file(&tmp_png);
+    assert_eq!(file_png, sec_png, "render_preview_scene_view must match render_preview_scene_view_bytes");
+
+    // Animated section cutaway (`anim:lift:section@0.5`) and invalid camera/axis rejection
+    scene
+        .add_anim_track(
+            "lift",
+            AnimTrack::new(
+                "core",
+                AnimChannel::Translation,
+                AnimInterp::Linear,
+                vec![
+                    AnimKeyframe { time: 0.0, value: [0.0, 0.0, 0.0] },
+                    AnimKeyframe { time: 1.0, value: [0.0, 0.0, 4.0] },
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let anim_sec_png = scene.render_preview_scene_view_bytes(256, "anim:lift:section@0.5").unwrap();
+    assert!(anim_sec_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(
+        scene.render_preview_scene_view_bytes(256, "anim:lift:anim@0.5").is_err(),
+        "recursive anim camera must be rejected"
+    );
+    let m_ref = scene.get_part("core").unwrap();
+    assert!(
+        formion_core::render::render_section_cutaway_parts_png_bytes(&[m_ref.as_ref()], 128, "bogus").is_err(),
+        "invalid section axis must return Err"
+    );
+}

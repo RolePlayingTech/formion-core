@@ -660,13 +660,14 @@ def t1_13_3() -> None:
     assert h.find_formion_mcp_bin().is_file()
 
 
-@h.test_case(id="T1-13-4", tier=1, feature_id="#13", title="Core formion-mcp tools/list stays < 800 o200k tokens", requires=("core_baseline",))
+@h.test_case(id="T1-13-4", tier=1, feature_id="#13", title="Core formion-mcp tools/list stays compact and within token budget", requires=("core_baseline",))
 def t1_13_4() -> None:
     with h.McpClient([str(h.find_formion_mcp_bin())]) as mcp:
         mcp.initialize()
         tools = mcp.tools_list()
+    assert [t.get("name") for t in tools] == ["eval", "inspect", "tx", "export"]
     toks = h.count_o200k_tokens(tools)
-    assert toks < 800, f"Core formion-mcp tools/list exceeded 800 o200k tokens: {toks}"
+    assert toks < h.MAX_CORE_MCP_TOKENS, f"Core formion-mcp tools/list exceeded {h.MAX_CORE_MCP_TOKENS} tokens: {toks}"
 
 
 @h.test_case(id="T1-13-5", tier=1, feature_id="#13", title="research/ and crates/formion-print excluded from package.json files", requires=("core_baseline",))

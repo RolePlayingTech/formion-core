@@ -1413,30 +1413,85 @@ fn render_wireframe_iso_png_bytes(mesh: &PolyMesh, size: usize) -> Result<Vec<u8
 }
 
 fn render_section_cutaway_png_bytes(mesh: &PolyMesh, size: usize, axis: &str) -> Result<Vec<u8>, String> {
-    if mesh.faces.is_empty() || mesh.verts.is_empty() {
+    render_section_cutaway_parts_png_bytes(&[mesh], size, axis)
+}
+
+/// Render an ISO cutaway across one or more scene parts sliced independently at their shared
+/// midplane (`axis`: `"x"`, `"y"`, or `"z"`), preserving each part's own cut-cap material.
+pub fn render_section_cutaway_parts_png_bytes(
+    parts: &[&PolyMesh],
+    size: usize,
+    axis: &str,
+) -> Result<Vec<u8>, String> {
+    let size = size.clamp(128, 2048);
+    let non_empty: Vec<&PolyMesh> = parts
+        .iter()
+        .copied()
+        .filter(|m| !m.faces.is_empty() && !m.verts.is_empty())
+        .collect();
+    if non_empty.is_empty() {
         return Err("cannot render empty mesh".into());
     }
-    if !mesh.verts.iter().all(|v| v.is_finite()) {
-        return Err("mesh contains non-finite vertex coordinates".into());
+    let mut bb = crate::math::Aabb::empty();
+    for &m in &non_empty {
+        if !m.verts.iter().all(|v| v.is_finite()) {
+            return Err("mesh contains non-finite vertex coordinates".into());
+        }
+        for &v in &m.verts {
+            bb.include(v);
+        }
     }
-    let bb = mesh.aabb();
     let mid = bb.min * 0.5 + bb.max * 0.5;
     // Camera sits in the (+X, -Y, +Z) octant looking along (-1, +1, -0.78).
     // Choose `clear_inner` per axis so the sliced cap faces the camera (`cap_normal . cam.fwd < 0`):
     // - clear_inner=false keeps `n.x <= offset`, cap faces `+n`
     // - clear_inner=true  keeps `n.x >= offset`, cap faces `-n`
-    let (normal, offset, clear_inner, label) = match axis {
+    let axis_norm = axis.trim().to_ascii_lowercase();
+    let (normal, offset, clear_inner, label) = match axis_norm.as_str() {
         "x" => (Vec3::X, mid.x, false, "SECTION X"), // keep x <= mid.x, cap normal +X
         "y" => (Vec3::Y, mid.y, true, "SECTION Y"),  // keep y >= mid.y, cap normal -Y
-        _ => (Vec3::Z, mid.z, false, "SECTION Z"),   // keep z <= mid.z, cap normal +Z
+        "z" => (Vec3::Z, mid.z, false, "SECTION Z"), // keep z <= mid.z, cap normal +Z
+        _ => {
+            return Err(format!(
+                "unknown section axis '{axis}' (expected 'x', 'y', or 'z')"
+            ))
+        }
     };
-    let cut = crate::remesh::bisect_mesh(mesh, normal, offset, clear_inner, 0)
-        .ok()
-        .filter(|m| !m.faces.is_empty() && !m.verts.is_empty());
-    let target = cut.as_ref().unwrap_or(mesh);
+    let mut combined: Option<PolyMesh> = None;
+    for &m in &non_empty {
+        match crate::remesh::bisect_mesh(m, normal, offset, clear_inner, 0) {
+            Ok(cut) => {
+                // Empty `cut` means this part sat entirely on the cut-away side; omit it cleanly.
+                if !cut.faces.is_empty() && !cut.verts.is_empty() {
+                    match &mut combined {
+                        None => combined = Some(cut),
+                        Some(acc) => acc.append_mesh(&cut),
+                    }
+                }
+            }
+            Err(_) => {
+                // Fallback for non-watertight/unusual parts: keep original geometry rather than dropping it.
+                match &mut combined {
+                    None => combined = Some(m.clone()),
+                    Some(acc) => acc.append_mesh(m),
+                }
+            }
+        }
+    }
+    let target = match combined {
+        Some(m) => m,
+        None => {
+            // Degenerate fallback if all parts were eliminated by the cut plane.
+            let mut acc = non_empty[0].clone();
+            for &m in &non_empty[1..] {
+                acc.append_mesh(m);
+            }
+            acc
+        }
+    };
     let cam = OrthoCam::from_dir(Vec3::new(-1.0, 1.0, -0.78), Vec3::Z);
     let vp = (0, 0, size as i32, size as i32);
-    render_views_to_png(target, size, &[(label, cam, vp)], false)
+    render_views_to_png(&target, size, &[(label, cam, vp)], false)
 }
 
 fn format_scale_num(v: f64) -> String {
@@ -2089,6 +2144,9 @@ pub fn render_blueprint_svg_string_with_unit(
     let unit_sym = unit.symbol();
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("cannot draw blueprint of empty mesh".into());
+    }
+    if !mesh.verts.iter().all(|v| v.is_finite()) {
+        return Err("cannot draw blueprint of mesh with non-finite coordinates".into());
     }
     let inv = crate::invariants::MeshInvariants::compute(mesh);
     let bb = mesh.aabb();

@@ -1392,12 +1392,21 @@ def get_published_baselines() -> dict[str, Any]:
     }
 
 
+def load_tokenizer() -> tuple[tiktoken.Encoding, str]:
+    for name in ("o200k_base", "cl100k_base"):
+        try:
+            return tiktoken.get_encoding(name), name
+        except ValueError:
+            continue
+    raise RuntimeError("No supported tiktoken encoding found (tried o200k_base, cl100k_base)")
+
+
 def run_benchmark(runs: int, rag_runs: int) -> dict[str, Any]:
     missing = check_required_files()
     if missing:
         raise FileNotFoundError(f"Missing required benchmark artifacts: {missing}")
 
-    enc = tiktoken.get_encoding("o200k_base")
+    enc, tokenizer_name = load_tokenizer()
     t0 = time.perf_counter()
 
     artifacts = measure_artifacts(enc)
@@ -1423,7 +1432,7 @@ def run_benchmark(runs: int, rag_runs: int) -> dict[str, Any]:
     return {
         "schema_version": "1.0.0",
         "repo_root": str(REPO_ROOT),
-        "tokenizer": "o200k_base",
+        "tokenizer": tokenizer_name,
         "total_benchmark_duration_s": total_duration_s,
         "artifacts": artifacts,
         "mcp": {
@@ -1460,16 +1469,17 @@ def print_human_summary(report: dict[str, Any]) -> None:
         f"{rag_t['total_chunks']} chunks, {rag_t['citations']['unique_primary_source_urls_union']} unique URLs)"
     )
 
-    print("\n[2] MCP Schema & Tool-Call Tokens (o200k_base)")
+    tok_name = report["tokenizer"]
+    print(f"\n[2] MCP Schema & Tool-Call Tokens ({tok_name})")
     print(
         f"  core formion-mcp:        {core_m['tool_count']} tools | "
-        f"{core_m['tools_compact_o200k_tokens']} tok (<800) | handshake {core_m['handshake_total_ms']} ms"
+        f"{core_m['tools_compact_o200k_tokens']} tok | handshake {core_m['handshake_total_ms']} ms"
     )
     print(
         f"  opt-in formion-print:    {print_m['tool_count']} tools | "
         f"{print_m['tools_compact_o200k_tokens']} tok | handshake {print_m['handshake_total_ms']} ms"
     )
-    print(f"  combined schema total: {mcp['combined_tools_compact_o200k_tokens']} o200k tokens")
+    print(f"  combined schema total: {mcp['combined_tools_compact_o200k_tokens']} {tok_name} tokens")
     sess = mcp["live_session_upside_down_t"]
     for name in ("print_check", "print_prep", "print_export", "print_profiles"):
         c = sess[name]
@@ -1496,9 +1506,9 @@ def print_human_summary(report: dict[str, Any]) -> None:
             f"  {item['id']:40s} p50={t['p50_ms']:7.2f} ms  p95={t['p95_ms']:7.2f} ms{extra}"
         )
 
-    print("\n[4] RAG KB Benchmarks (18 queries, o200k_base)")
+    print(f"\n[4] RAG KB Benchmarks (18 queries, {tok_name})")
     print(
-        f"  Raw corpus+report: {rag_t['total_raw_o200k_tokens']:,} o200k tok | "
+        f"  Raw corpus+report: {rag_t['total_raw_o200k_tokens']:,} {tok_name} tok | "
         f"DB chunks.text: {rag_t['db_text_o200k_tokens']:,} tok | "
         f"DB embedding_ready: {rag_t['db_embedding_ready_o200k_tokens']:,} tok"
     )

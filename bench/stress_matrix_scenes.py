@@ -31,7 +31,10 @@ import numpy as np
 import tiktoken
 import trimesh
 
-ENC = tiktoken.get_encoding("o200k_base")
+try:
+    ENC = tiktoken.get_encoding("o200k_base")
+except ValueError:
+    ENC = tiktoken.get_encoding("cl100k_base")
 WT_ROOT = Path(__file__).resolve().parent.parent
 MAIN_ROOT = WT_ROOT.parent.parent if WT_ROOT.parent.name == ".worktrees" else WT_ROOT
 

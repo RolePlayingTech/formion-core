@@ -203,15 +203,21 @@ impl Trs {
     }
 
     #[inline]
+    pub fn is_finite(&self) -> bool {
+        self.translation.iter().all(|v| v.is_finite())
+            && self.rotation.iter().all(|v| v.is_finite())
+            && self.scale.iter().all(|v| v.is_finite())
+    }
+
+    #[inline]
     pub fn has_translation(&self) -> bool {
-        self.translation[0].abs() > 1e-9
-            || self.translation[1].abs() > 1e-9
-            || self.translation[2].abs() > 1e-9
+        self.translation.iter().any(|&v| !v.is_finite() || v.abs() > 1e-9)
     }
 
     #[inline]
     pub fn has_rotation(&self) -> bool {
-        self.rotation[0].abs() > 1e-7
+        !self.rotation.iter().all(|v| v.is_finite())
+            || self.rotation[0].abs() > 1e-7
             || self.rotation[1].abs() > 1e-7
             || self.rotation[2].abs() > 1e-7
             || (self.rotation[3].abs() - 1.0).abs() > 1e-7
@@ -219,9 +225,7 @@ impl Trs {
 
     #[inline]
     pub fn has_scale(&self) -> bool {
-        (self.scale[0] - 1.0).abs() > 1e-7
-            || (self.scale[1] - 1.0).abs() > 1e-7
-            || (self.scale[2] - 1.0).abs() > 1e-7
+        self.scale.iter().any(|&v| !v.is_finite() || (v - 1.0).abs() > 1e-7)
     }
 
     #[inline]

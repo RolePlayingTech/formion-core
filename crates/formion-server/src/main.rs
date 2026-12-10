@@ -232,6 +232,37 @@ fn content_type_for(fmt: &str) -> &'static str {
     }
 }
 
+fn parse_opt_bool(req: &Value, field: &str, default: bool) -> Result<bool, String> {
+    match req.get(field) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| format!("'{field}' must be a boolean")),
+    }
+}
+
+fn parse_opt_size(req: &Value) -> Result<usize, String> {
+    match req.get("size") {
+        None | Some(Value::Null) => Ok(512),
+        Some(v) => v
+            .as_u64()
+            .map(|n| n.clamp(128, 2048) as usize)
+            .ok_or_else(|| "'size' must be a non-negative integer".into()),
+    }
+}
+
+fn export_error_status(err: &str) -> (u16, &'static str) {
+    let lower = err.to_ascii_lowercase();
+    if lower.starts_with("unknown ")
+        || lower.starts_with("unsupported ")
+        || lower.starts_with("invalid ")
+    {
+        (400, "Bad Request")
+    } else {
+        (422, "Unprocessable Entity")
+    }
+}
+
 fn handle_eval(body: &[u8]) -> HttpResponse {
     let t0 = Instant::now();
     let req: Value = match serde_json::from_slice(body) {
@@ -241,7 +272,10 @@ fn handle_eval(body: &[u8]) -> HttpResponse {
     let Some(code) = req.get("code").and_then(|v| v.as_str()) else {
         return HttpResponse::json(400, "Bad Request", json!({ "ok": false, "error": "missing 'code' string" }));
     };
-    let strict = req.get("strict").and_then(|v| v.as_bool()).unwrap_or(true);
+    let strict = match parse_opt_bool(&req, "strict", true) {
+        Ok(b) => b,
+        Err(e) => return HttpResponse::json(400, "Bad Request", json!({ "ok": false, "error": e })),
+    };
     let dialect_s = req.get("dialect").and_then(|v| v.as_str()).unwrap_or("pipe");
     let dialect = match Dialect::parse_name(dialect_s) {
         Ok(d) => d,
@@ -253,8 +287,79 @@ fn handle_eval(body: &[u8]) -> HttpResponse {
         .unwrap_or("json")
         .trim_start_matches('.')
         .to_lowercase();
-    let size = req.get("size").and_then(|v| v.as_u64()).unwrap_or(512) as usize;
-    let part = req.get("part").and_then(|v| v.as_str());
+    let size = match parse_opt_size(&req) {
+        Ok(s) => s,
+        Err(e) => return HttpResponse::json(400, "Bad Request", json!({ "ok": false, "error": e })),
+    };
+    let part = match req.get("part") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_str() {
+            Some(s) => Some(s),
+            None => return HttpResponse::json(400, "Bad Request", json!({ "ok": false, "error": "'part' must be a string" })),
+        },
+    };
+    let export_scene = match parse_opt_bool(&req, "scene", false) {
+        Ok(b) => b,
+        Err(e) => return HttpResponse::json(400, "Bad Request", json!({ "ok": false, "error": e })),
+    };
+    if export_scene && part.is_some() {
+        return HttpResponse::json(
+            400,
+            "Bad Request",
+            json!({ "ok": false, "error": "'scene: true' cannot be combined with 'part'" }),
+        );
+    }
+    let view = req.get("view").and_then(|v| v.as_str()).unwrap_or("quad");
+    let clip = match req.get("clip") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_str() {
+            Some(s) if !s.trim().is_empty() => Some(s),
+            _ => return HttpResponse::json(400, "Bad Request", json!({ "ok": false, "error": "'clip' must be a non-empty string" })),
+        },
+    };
+    let eval_time = match req.get("time") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_f64() {
+            Some(t) if t.is_finite() && t >= 0.0 => Some(t),
+            _ => {
+                return HttpResponse::json(
+                    400,
+                    "Bad Request",
+                    json!({ "ok": false, "error": "'time' must be a finite non-negative number" }),
+                )
+            }
+        },
+    };
+    let view_lower = view.trim().to_ascii_lowercase();
+    let is_anim_view = view_lower == "anim" || view_lower.starts_with("anim:") || view_lower.starts_with("anim@");
+    if eval_time.is_some() && matches!(format.as_str(), "json" | "text") {
+        return HttpResponse::json(
+            400,
+            "Bad Request",
+            json!({ "ok": false, "error": "'time' is only supported for geometry/render formats (glb, step, 3mf, stl, obj, png, svg), not 'json'/'text'" }),
+        );
+    }
+    if eval_time.is_some() && format == "png" && is_anim_view {
+        return HttpResponse::json(
+            400,
+            "Bad Request",
+            json!({ "ok": false, "error": "'time' cannot be combined with view='anim*' (use a static view or view='anim@<sec>')" }),
+        );
+    }
+    let mut effective_view = view.to_string();
+    if let Some(clip_name) = clip {
+        if eval_time.is_none() {
+            if format == "png" && view_lower == "anim" {
+                effective_view = format!("anim:{clip_name}");
+            } else {
+                return HttpResponse::json(
+                    400,
+                    "Bad Request",
+                    json!({ "ok": false, "error": "'clip' requires 'time' (or format='png' with view='anim')" }),
+                );
+            }
+        }
+    }
 
     let mut scene = Scene::new();
     scene.strict_manifold = strict;
@@ -309,16 +414,49 @@ fn handle_eval(body: &[u8]) -> HttpResponse {
         return resp;
     }
 
-    let mesh = match scene.merged_mesh(part) {
+    if let Some(t) = eval_time {
+        scene = match scene.scene_at(clip, t) {
+            Ok(posed) => posed,
+            Err(e) => {
+                return HttpResponse::json(
+                    422,
+                    "Unprocessable Entity",
+                    json!({ "ok": false, "error": e.to_string() }),
+                )
+            }
+        };
+    }
+
+    let mesh_for_inv = if export_scene || (format == "png" && is_anim_view) {
+        scene.merged_scene_mesh()
+    } else {
+        scene.merged_mesh(part)
+    };
+    let mesh = match mesh_for_inv {
         Ok(m) => m,
         Err(e) => return HttpResponse::json(422, "Unprocessable Entity", json!({ "ok": false, "error": e.to_string() })),
     };
     let inv = MeshInvariants::compute(&mesh);
-    let out_bytes = match format.as_str() {
-        "png" => formion_core::render::render_quad_png_bytes(&mesh, size),
-        "svg" => formion_core::render::render_blueprint_svg_string_with_unit(&mesh, part.unwrap_or("FORMION PART"), scene.unit)
-            .map(|s| s.into_bytes()),
-        other => scene.export_mesh_bytes(&mesh, other),
+    let out_bytes: Result<Vec<u8>, String> = if export_scene {
+        match format.as_str() {
+            "png" => scene
+                .render_preview_scene_view_bytes(size, &effective_view)
+                .map_err(|e| e.to_string()),
+            "svg" => scene
+                .export_blueprint_svg_scene_string()
+                .map(String::into_bytes)
+                .map_err(|e| e.to_string()),
+            other => scene.export_scene_bytes(other).map_err(|e| e.to_string()),
+        }
+    } else {
+        match format.as_str() {
+            "png" => scene
+                .render_preview_view_bytes(part, size, &effective_view)
+                .map_err(|e| e.to_string()),
+            "svg" => formion_core::render::render_blueprint_svg_string_with_unit(&mesh, part.unwrap_or("FORMION PART"), scene.unit)
+                .map(String::into_bytes),
+            other => scene.export_mesh_bytes(&mesh, other),
+        }
     };
     match out_bytes {
         Ok(bytes) => HttpResponse {
@@ -334,7 +472,10 @@ fn handle_eval(body: &[u8]) -> HttpResponse {
             ],
             body: bytes,
         },
-        Err(e) => HttpResponse::json(400, "Bad Request", json!({ "ok": false, "error": e })),
+        Err(e) => {
+            let (status, reason) = export_error_status(&e);
+            HttpResponse::json(status, reason, json!({ "ok": false, "error": e }))
+        }
     }
 }
 
@@ -354,7 +495,11 @@ fn handle_process(body: &[u8]) -> HttpResponse {
         .unwrap_or("glb")
         .trim_start_matches('.')
         .to_lowercase();
-    let size = req.get("size").and_then(|v| v.as_u64()).unwrap_or(512) as usize;
+    let size = match parse_opt_size(&req) {
+        Ok(s) => s,
+        Err(e) => return HttpResponse::json(400, "Bad Request", json!({ "ok": false, "error": e })),
+    };
+    let view = req.get("view").and_then(|v| v.as_str()).unwrap_or("quad");
 
     let raw = match base64_decode(b64) {
         Ok(b) => b,
@@ -431,7 +576,7 @@ fn handle_process(body: &[u8]) -> HttpResponse {
 
     let inv = MeshInvariants::compute(&mesh);
     let out_bytes = match out_fmt.as_str() {
-        "png" => formion_core::render::render_quad_png_bytes(&mesh, size),
+        "png" => formion_core::render::render_view_png_bytes_with_unit(&mesh, size, view, out_unit),
         "svg" => formion_core::render::render_blueprint_svg_string_with_unit(&mesh, "PROCESSED ITEM", out_unit)
             .map(|s| s.into_bytes()),
         other => formion_core::export::export_mesh_bytes_with_unit(&mesh, other, out_unit),
@@ -450,7 +595,10 @@ fn handle_process(body: &[u8]) -> HttpResponse {
             ],
             body: bytes,
         },
-        Err(e) => HttpResponse::json(400, "Bad Request", json!({ "ok": false, "error": e })),
+        Err(e) => {
+            let (status, reason) = export_error_status(&e);
+            HttpResponse::json(status, reason, json!({ "ok": false, "error": e }))
+        }
     }
 }
 
@@ -868,5 +1016,86 @@ mod tests {
         assert!(resp2.starts_with("HTTP/1.1 501 Not Implemented\r\n"), "got: {resp2}");
 
         srv.join().unwrap();
+    }
+
+    #[test]
+    fn eval_supports_scene_animated_glb_diagnostic_views_and_time_pose() {
+        let script = r#"
+units("mm")
+base = box(30, 20, 4, z0=0) | mat("steel", color=(0.5, 0.6, 0.7))
+lid = box(30, 20, 3, z0=4) | pivot((0, -10, 4)) | mat("red", color=(0.8, 0.2, 0.2))
+anim("open", lid, rot=[(0, (0, 0, 0)), (1.0, (90, 0, 0))], interp="smooth")
+"#;
+        // 1. Multi-part animated GLB via scene: true
+        let glb_req = json!({ "code": script, "format": "glb", "scene": true });
+        let glb_resp = handle_eval(glb_req.to_string().as_bytes());
+        assert_eq!(glb_resp.status, 200);
+        assert!(glb_resp.body.len() > 24 && &glb_resp.body[..4] == b"glTF");
+        let jlen = u32::from_le_bytes([
+            glb_resp.body[12],
+            glb_resp.body[13],
+            glb_resp.body[14],
+            glb_resp.body[15],
+        ]) as usize;
+        let gltf: Value = serde_json::from_slice(&glb_resp.body[20..20 + jlen]).unwrap();
+        assert_eq!(gltf["animations"].as_array().map(Vec::len), Some(1));
+
+        // 2. Storyboard & diagnostic PNG views
+        for view in ["anim", "wire", "section", "scale"] {
+            let png_req = json!({ "code": script, "format": "png", "scene": true, "view": view, "size": 128 });
+            let png_resp = handle_eval(png_req.to_string().as_bytes());
+            assert_eq!(png_resp.status, 200, "view={view} failed");
+            assert!(png_resp.body.starts_with(b"\x89PNG\r\n\x1a\n"), "view={view} not PNG");
+        }
+
+        // 3. Static posed export at time=0.5 strips animations and rejects conflict with view="anim"
+        let posed_req = json!({ "code": script, "format": "glb", "scene": true, "time": 0.5, "clip": "open" });
+        let posed_resp = handle_eval(posed_req.to_string().as_bytes());
+        assert_eq!(posed_resp.status, 200);
+        let pjlen = u32::from_le_bytes([
+            posed_resp.body[12],
+            posed_resp.body[13],
+            posed_resp.body[14],
+            posed_resp.body[15],
+        ]) as usize;
+        let pgltf: Value = serde_json::from_slice(&posed_resp.body[20..20 + pjlen]).unwrap();
+        assert!(pgltf.get("animations").is_none());
+
+        let bad_req = json!({ "code": script, "format": "png", "scene": true, "time": 0.5, "view": "anim" });
+        assert_eq!(handle_eval(bad_req.to_string().as_bytes()).status, 400);
+        let neg_time = json!({ "code": script, "format": "glb", "time": -1.0 });
+        assert_eq!(handle_eval(neg_time.to_string().as_bytes()).status, 400);
+        // Strict validation: clip without time routes to anim:<clip> on PNG, rejected otherwise;
+        // time on json/text, scene+part conflict, and negative size all return HTTP 400.
+        let clip_anim = json!({ "code": script, "format": "png", "scene": true, "view": "anim", "clip": "open", "size": 128 });
+        assert_eq!(handle_eval(clip_anim.to_string().as_bytes()).status, 200);
+        let clip_missing = json!({ "code": script, "format": "png", "scene": true, "view": "anim", "clip": "nonexistent", "size": 128 });
+        assert_eq!(handle_eval(clip_missing.to_string().as_bytes()).status, 422);
+        let clip_glb = json!({ "code": script, "format": "glb", "scene": true, "clip": "open" });
+        assert_eq!(handle_eval(clip_glb.to_string().as_bytes()).status, 400);
+        let time_json = json!({ "code": script, "format": "json", "time": 0.5 });
+        assert_eq!(handle_eval(time_json.to_string().as_bytes()).status, 400);
+        let scene_and_part = json!({ "code": script, "format": "glb", "scene": true, "part": "base" });
+        assert_eq!(handle_eval(scene_and_part.to_string().as_bytes()).status, 400);
+        let neg_size = json!({ "code": script, "format": "png", "scene": true, "size": -50 });
+        assert_eq!(handle_eval(neg_size.to_string().as_bytes()).status, 400);
+    }
+
+    #[test]
+    fn process_supports_diagnostic_views_and_clamps_size() {
+        let glb = formion_core::export::export_mesh_bytes(&formion_core::primitives::make_box(2.0, 2.0, 2.0, 1), "glb").unwrap();
+        let req = json!({
+            "asset_base64": base64_encode(&glb),
+            "input_format": "glb",
+            "output_format": "png",
+            "view": "wire",
+            "size": 0,
+        });
+        let resp = handle_process(req.to_string().as_bytes());
+        assert_eq!(resp.status, 200);
+        assert!(resp.body.starts_with(b"\x89PNG\r\n\x1a\n"));
+        // Verify width clamped to 128 in PNG IHDR chunk (bytes 16..20)
+        let w = u32::from_be_bytes([resp.body[16], resp.body[17], resp.body[18], resp.body[19]]);
+        assert_eq!(w, 128);
     }
 }

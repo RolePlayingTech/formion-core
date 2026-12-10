@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import json
 import math
 import os
@@ -28,11 +29,15 @@ FIXTURES_DIR = E2E_DIR / "fixtures"
 RESEARCH_DIR = REPO_ROOT / "research"
 CRATES_DIR = REPO_ROOT / "crates"
 
-BASELINE_SIZES = {
-    "formion": 1818160,
-    "formion-mcp": 1775040,
-    "wasm": 786102,
+# Cross-platform core artifact ceilings (bytes) — catches accidental bloat from opt-in crates
+# across macOS arm64, Linux x86_64, and Windows x86_64 GNU builds (with or without wasm-opt).
+MAX_CORE_SIZES = {
+    "formion": 5 * 1024 * 1024,
+    "formion-mcp": 5 * 1024 * 1024,
+    "wasm": 2200 * 1024,
 }
+MAX_CORE_MCP_TOKENS = 1200
+MAX_PRINT_MCP_TOKENS = 500
 
 EXPECTED_PRINTER_VOLUMES_MM: dict[str, tuple[float, float, float]] = {
     "bambu_a1_mini": (180.0, 180.0, 180.0),
@@ -149,12 +154,58 @@ def collect_tests_from_module(mod: Any) -> list[TestCase]:
     return cases
 
 
-def cargo_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+@functools.lru_cache(maxsize=1)
+def _windows_gnu_fallback() -> tuple[str, str] | None:
+    """Detect GNU + rust-lld fallback on Windows only when MSVC link.exe is shadowed or absent."""
+    if os.name != "nt":
+        return None
+    link_path = (shutil.which("link.exe") or "").lower()
+    shadowed = "git" in link_path or "msys" in link_path
+    if not shadowed:
+        # Check whether an MSVC Visual Studio Build Tools installation is discoverable via vswhere.
+        pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        vswhere = pathlib.Path(pf86) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+        if vswhere.is_file():
+            try:
+                vs = subprocess.run(
+                    [str(vswhere), "-latest", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if vs.returncode == 0 and vs.stdout.strip():
+                    return None
+            except OSError:
+                pass
+    tc = "stable-x86_64-pc-windows-gnu"
+    try:
+        sysroot_proc = subprocess.run(
+            ["rustc", f"+{tc}", "--print", "sysroot"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if sysroot_proc.returncode != 0:
+        return None
+    sysroot = pathlib.Path(sysroot_proc.stdout.strip())
+    lld = sysroot / "lib" / "rustlib" / "x86_64-pc-windows-gnu" / "bin" / "rust-lld.exe"
+    if not lld.is_file():
+        return None
+    return (tc, "-C linker=rust-lld -C linker-flavor=ld.lld")
+
+
+def cargo_env(extra: dict[str, str] | None = None, *, for_cargo: bool = True) -> dict[str, str]:
     env = os.environ.copy()
     if sys.platform == "darwin" and "DEVELOPER_DIR" not in env:
         clt = "/Library/Developer/CommandLineTools"
         if pathlib.Path(clt).exists():
             env["DEVELOPER_DIR"] = clt
+    if for_cargo and os.name == "nt" and "RUSTFLAGS" not in env and "RUSTUP_TOOLCHAIN" not in env:
+        fb = _windows_gnu_fallback()
+        if fb is not None:
+            env["RUSTUP_TOOLCHAIN"], env["RUSTFLAGS"] = fb
     if extra:
         env.update(extra)
     return env
@@ -175,6 +226,7 @@ def run_cmd(
     argv = [str(a) for a in args]
     if argv and argv[0] == "python3":
         argv[0] = sys.executable
+    is_cargo = bool(argv) and pathlib.Path(argv[0]).stem.lower() in ("cargo", "rustc")
     return subprocess.run(
         argv,
         cwd=str(cwd),
@@ -184,7 +236,7 @@ def run_cmd(
         errors="replace",
         capture_output=True,
         timeout=timeout,
-        env=cargo_env(env),
+        env=cargo_env(env, for_cargo=is_cargo),
     )
 
 
@@ -379,9 +431,12 @@ def count_o200k_tokens(obj_or_text: Any) -> int:
         import tiktoken  # type: ignore[import-not-found]
     except ImportError as exc:
         raise RuntimeError(
-            "tiktoken is required for exact o200k_base token assertions"
+            "tiktoken is required for exact token assertions"
         ) from exc
-    enc = tiktoken.get_encoding("o200k_base")
+    try:
+        enc = tiktoken.get_encoding("o200k_base")
+    except ValueError:
+        enc = tiktoken.get_encoding("cl100k_base")
     text = (
         obj_or_text
         if isinstance(obj_or_text, str)

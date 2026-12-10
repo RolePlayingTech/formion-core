@@ -526,13 +526,8 @@ impl Scene {
 
     /// Render a named view (`quad|front|back|right|left|top|iso|wire|section|scale|anim...`) of ALL named parts in the scene combined.
     pub fn render_preview_scene_view(&self, path: &Path, size: usize, view: &str) -> Result<(), SceneError> {
-        if let Some(bytes) = self.try_render_anim_view_bytes(size, view)? {
-            std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
-            return Ok(());
-        }
-        let mesh = self.merged_scene_mesh()?;
-        crate::render::render_view_png_with_unit(&mesh, path, size, view, self.unit)
-            .map_err(SceneError::OpFailed)
+        let bytes = self.render_preview_scene_view_bytes(size, view)?;
+        std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))
     }
 
     /// Render a named view (`quad|front|back|right|left|top|iso|wire|section|scale|anim...`) of a single part (or last modified part) to PNG bytes.
@@ -560,6 +555,17 @@ impl Scene {
     pub fn render_preview_scene_view_bytes(&self, size: usize, view: &str) -> Result<Vec<u8>, SceneError> {
         if let Some(bytes) = self.try_render_anim_view_bytes(size, view)? {
             return Ok(bytes);
+        }
+        let lower = view.trim().to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "section" | "cutaway" | "section:z" | "section:x" | "section:y"
+        ) {
+            let axis = lower.strip_prefix("section:").unwrap_or("z");
+            let meshes = self.collect_scene_meshes()?;
+            let refs: Vec<&PolyMesh> = meshes.iter().map(|(_, m)| m.as_ref()).collect();
+            return crate::render::render_section_cutaway_parts_png_bytes(&refs, size, axis)
+                .map_err(SceneError::OpFailed);
         }
         let mesh = self.merged_scene_mesh()?;
         crate::render::render_view_png_bytes_with_unit(&mesh, size, view, self.unit)
@@ -610,6 +616,20 @@ impl Scene {
         }
 
         if let Some(t) = time_opt {
+            let cam_lower = cam_name.trim().to_ascii_lowercase();
+            if cam_lower == "anim" || cam_lower.starts_with("anim:") || cam_lower.starts_with("anim@") {
+                return Err(SceneError::OpFailed(format!(
+                    "invalid camera '{cam_name}' inside animation view '{view}'"
+                )));
+            }
+            if matches!(
+                cam_lower.as_str(),
+                "section" | "cutaway" | "section:z" | "section:x" | "section:y"
+            ) {
+                let posed = self.scene_at(clip_name, t)?;
+                let png = posed.render_preview_scene_view_bytes(size, cam_name)?;
+                return Ok(Some(png));
+            }
             let mesh = self.merged_scene_mesh_at(clip_name, t)?;
             let png = crate::render::render_view_png_bytes_with_unit(&mesh, size, cam_name, self.unit)
                 .map_err(SceneError::OpFailed)?;
@@ -1585,7 +1605,19 @@ impl Scene {
                         .collect()
                 })
                 .unwrap_or_default();
+            if part_delta.is_some_and(|d| !d.is_finite())
+                || anc_deltas.iter().any(|d| !d.is_finite())
+            {
+                return Err(SceneError::OpFailed(format!(
+                    "animation transform for part '{name}' at t={t:.3}s produced non-finite values"
+                )));
+            }
             let posed = crate::anim::apply_pose_to_mesh(&entry.mesh, pivot, part_delta, &anc_deltas);
+            if !posed.verts.iter().all(|v| v.is_finite()) {
+                return Err(SceneError::OpFailed(format!(
+                    "animation pose for part '{name}' at t={t:.3}s overflowed to non-finite coordinates"
+                )));
+            }
             out.set_part(name.clone(), posed)?;
             if let Some(grp) = self.part_groups.get(name) {
                 out.part_groups.insert(name.clone(), grp.clone());
@@ -1596,15 +1628,33 @@ impl Scene {
         }
         for inst_list in self.instances.values() {
             for inst in inst_list {
+                if !inst.trs.is_finite() {
+                    return Err(SceneError::OpFailed(format!(
+                        "instance '{}' has non-finite transform",
+                        inst.name
+                    )));
+                }
                 let mut world = inst.trs.transform_mesh(&inst.mesh);
                 if let Some(ref g) = inst.group {
                     for p in crate::anim::ancestor_group_paths(g) {
                         if let Some(&anc) = deltas.groups.get(p.as_str()) {
+                            if !anc.is_finite() {
+                                return Err(SceneError::OpFailed(format!(
+                                    "animation transform for instance '{}' at t={t:.3}s produced non-finite values",
+                                    inst.name
+                                )));
+                            }
                             if !anc.is_identity() {
                                 world = anc.transform_mesh(&world);
                             }
                         }
                     }
+                }
+                if !world.verts.iter().all(|v| v.is_finite()) {
+                    return Err(SceneError::OpFailed(format!(
+                        "animation pose for instance '{}' at t={t:.3}s overflowed to non-finite coordinates",
+                        inst.name
+                    )));
                 }
                 let mut name = inst.name.clone();
                 let mut suffix = 2usize;
@@ -1661,7 +1711,19 @@ impl Scene {
                         .collect()
                 })
                 .unwrap_or_default();
+            if part_delta.is_some_and(|d| !d.is_finite())
+                || anc_deltas.iter().any(|d| !d.is_finite())
+            {
+                return Err(SceneError::OpFailed(format!(
+                    "animation transform for part '{name}' at t={t:.3}s produced non-finite values"
+                )));
+            }
             let posed = crate::anim::apply_pose_to_mesh(&entry.mesh, pivot, part_delta, &anc_deltas);
+            if !posed.verts.iter().all(|v| v.is_finite()) {
+                return Err(SceneError::OpFailed(format!(
+                    "animation pose for part '{name}' at t={t:.3}s overflowed to non-finite coordinates"
+                )));
+            }
             match &mut out {
                 None => out = Some(posed),
                 Some(acc) => acc.append_mesh(&posed),
@@ -1669,15 +1731,33 @@ impl Scene {
         }
         for inst_list in self.instances.values() {
             for inst in inst_list {
+                if !inst.trs.is_finite() {
+                    return Err(SceneError::OpFailed(format!(
+                        "instance '{}' has non-finite transform",
+                        inst.name
+                    )));
+                }
                 let mut world = inst.trs.transform_mesh(&inst.mesh);
                 if let Some(ref g) = inst.group {
                     for p in crate::anim::ancestor_group_paths(g) {
                         if let Some(&anc) = deltas.groups.get(p.as_str()) {
+                            if !anc.is_finite() {
+                                return Err(SceneError::OpFailed(format!(
+                                    "animation transform for instance '{}' at t={t:.3}s produced non-finite values",
+                                    inst.name
+                                )));
+                            }
                             if !anc.is_identity() {
                                 world = anc.transform_mesh(&world);
                             }
                         }
                     }
+                }
+                if !world.verts.iter().all(|v| v.is_finite()) {
+                    return Err(SceneError::OpFailed(format!(
+                        "animation pose for instance '{}' at t={t:.3}s overflowed to non-finite coordinates",
+                        inst.name
+                    )));
                 }
                 match &mut out {
                     None => out = Some(world),
@@ -1769,8 +1849,13 @@ impl Scene {
             }
         } else {
             for (nm, entry) in &self.parts {
-                if self.consumed_operands.contains(nm) || !is_valid_solid_mesh(&entry.mesh) {
+                if self.consumed_operands.contains(nm) || entry.mesh.faces.is_empty() || entry.mesh.verts.is_empty() {
                     continue;
+                }
+                if !entry.mesh.verts.iter().all(|v| v.is_finite()) {
+                    return Err(SceneError::OpFailed(format!(
+                        "anim_clear: part '{nm}' contains non-finite vertices"
+                    )));
                 }
                 let ancestors = self
                     .part_groups
@@ -1790,9 +1875,21 @@ impl Scene {
             }
             for inst_list in self.instances.values() {
                 for inst in inst_list {
-                    let world = inst.trs.transform_mesh(&inst.mesh);
-                    if !is_valid_solid_mesh(&world) {
+                    if inst.mesh.faces.is_empty() || inst.mesh.verts.is_empty() {
                         continue;
+                    }
+                    if !inst.trs.is_finite() {
+                        return Err(SceneError::OpFailed(format!(
+                            "anim_clear: instance '{}' has non-finite transform",
+                            inst.name
+                        )));
+                    }
+                    let world = inst.trs.transform_mesh(&inst.mesh);
+                    if !world.verts.iter().all(|v| v.is_finite()) {
+                        return Err(SceneError::OpFailed(format!(
+                            "anim_clear: instance '{}' contains non-finite vertices",
+                            inst.name
+                        )));
                     }
                     let ancestors = inst
                         .group
@@ -1820,28 +1917,37 @@ impl Scene {
 
         for (step_idx, &t) in times.iter().enumerate() {
             let deltas = crate::anim::evaluate_baked_at(&baked, t);
-            let posed: Vec<std::borrow::Cow<'_, PolyMesh>> = parts_info
-                .iter()
-                .map(|p| {
-                    if !p.is_animated {
-                        std::borrow::Cow::Borrowed(&p.mesh)
+            let mut posed: Vec<std::borrow::Cow<'_, PolyMesh>> = Vec::with_capacity(parts_info.len());
+            for p in &parts_info {
+                if !p.is_animated {
+                    posed.push(std::borrow::Cow::Borrowed(&p.mesh));
+                } else {
+                    let pd = if p.is_instance {
+                        None
                     } else {
-                        let pd = if p.is_instance {
-                            None
-                        } else {
-                            deltas.parts.get(p.name.as_str()).copied()
-                        };
-                        let ad: Vec<Trs> = p
-                            .ancestors
-                            .iter()
-                            .filter_map(|g| deltas.groups.get(g.as_str()).copied())
-                            .collect();
-                        std::borrow::Cow::Owned(crate::anim::apply_pose_to_mesh(
-                            &p.mesh, p.pivot, pd, &ad,
-                        ))
+                        deltas.parts.get(p.name.as_str()).copied()
+                    };
+                    let ad: Vec<Trs> = p
+                        .ancestors
+                        .iter()
+                        .filter_map(|g| deltas.groups.get(g.as_str()).copied())
+                        .collect();
+                    if pd.is_some_and(|d| !d.is_finite()) || ad.iter().any(|d| !d.is_finite()) {
+                        return Err(SceneError::OpFailed(format!(
+                            "anim_clear: transform for '{}' at t={t:.3}s produced non-finite values",
+                            p.name
+                        )));
                     }
-                })
-                .collect();
+                    let m = crate::anim::apply_pose_to_mesh(&p.mesh, p.pivot, pd, &ad);
+                    if !m.verts.iter().all(|v| v.is_finite()) {
+                        return Err(SceneError::OpFailed(format!(
+                            "anim_clear: pose for '{}' at t={t:.3}s overflowed to non-finite coordinates",
+                            p.name
+                        )));
+                    }
+                    posed.push(std::borrow::Cow::Owned(m));
+                }
+            }
             let aabbs: Vec<crate::math::Aabb> = posed.iter().map(|m| m.aabb()).collect();
 
             for i in 0..parts_info.len() {

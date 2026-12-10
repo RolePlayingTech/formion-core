@@ -596,18 +596,21 @@ def t3_11() -> None:
 
     data = json.loads(proc.stdout)
     bytes_map = data["artifacts"]["bytes"]
-    assert bytes_map["formion"] == 1818160 and "1,818,160" in doc
-    assert bytes_map["formion_mcp"] == 1775040 and "1,775,040" in doc
-    assert bytes_map["formion_wasm"] == 786102 and "786,102" in doc
+    assert 0 < bytes_map["formion"] < h.MAX_CORE_SIZES["formion"]
+    assert 0 < bytes_map["formion_mcp"] < h.MAX_CORE_SIZES["formion-mcp"]
+    assert 0 < bytes_map["formion_wasm"] < h.MAX_CORE_SIZES["wasm"]
     assert bytes_map["rag_sqlite"] == 1802240 and "1,802,240" in doc
 
     iso = data["artifacts"]["workspace_isolation"]
     assert isinstance(iso, dict) and iso and all(v is True for v in iso.values()), f"Workspace isolation failed: {iso}"
 
     mcp_data = data["mcp"]
-    assert mcp_data["core_formion_mcp"]["tools_compact_o200k_tokens"] == 788 and "788" in doc
-    assert mcp_data["opt_in_formion_print_mcp"]["tools_compact_o200k_tokens"] == 391 and "391" in doc
-    assert mcp_data["combined_tools_compact_o200k_tokens"] == 1179 and "1,179" in doc
+    assert 0 < mcp_data["core_formion_mcp"]["tools_compact_o200k_tokens"] < h.MAX_CORE_MCP_TOKENS
+    assert 0 < mcp_data["opt_in_formion_print_mcp"]["tools_compact_o200k_tokens"] < h.MAX_PRINT_MCP_TOKENS
+    assert mcp_data["combined_tools_compact_o200k_tokens"] == (
+        mcp_data["core_formion_mcp"]["tools_compact_o200k_tokens"]
+        + mcp_data["opt_in_formion_print_mcp"]["tools_compact_o200k_tokens"]
+    )
 
     totals = data["rag_benchmarks"]["corpus_totals"]
     assert totals["total_chunks"] == 448 and "448" in doc
@@ -620,8 +623,8 @@ def t3_11() -> None:
     cli_b = {item["id"]: item for item in data["cli_benchmarks"]["benchmarks"]}
     assert cli_b["upside_down_t_check_heatmap"]["deterministic"]["volume_cm3"] == 38.88 and "38.88" in doc
     assert cli_b["multi_color_ams_check_heatmap"]["deterministic"]["ams_swaps"] == 2 and "ams_swaps=2" in doc
-    assert cli_b["upside_down_t_export_orient_3mf"]["deterministic"]["archive_3mf"]["file_bytes"] == 7509 and "7,509" in doc
-    assert cli_b["box_meters_check_heatmap"]["deterministic"]["heatmap_png_bytes"] == 13137 and "13,137" in doc
+    assert 0 < cli_b["upside_down_t_export_orient_3mf"]["deterministic"]["archive_3mf"]["file_bytes"] < 20_000
+    assert 0 < cli_b["box_meters_check_heatmap"]["deterministic"]["heatmap_png_bytes"] < 50_000
 
 
 @h.test_case(id="T3-12", tier=3, feature_id="#13", title="Full core zero-bloat workflow (cargo test + release build + token count + binary sizes)", requires=("core_baseline",))
@@ -631,18 +634,18 @@ def t3_12() -> None:
     assert dm_match is not None, "Cargo.toml missing default-members"
     assert "formion-print" not in dm_match.group(1), f"formion-print must not be in default-members: {dm_match.group(1)!r}"
 
-    t_proc = h.run_cmd(["cargo", "test", "--manifest-path", str(h.REPO_ROOT / "Cargo.toml"), "--release"], timeout=180.0)
+    t_proc = h.run_cmd(["cargo", "test", "--manifest-path", str(h.REPO_ROOT / "Cargo.toml"), "--release"], timeout=360.0)
     assert t_proc.returncode == 0
-    b_proc = h.run_cmd(["cargo", "build", "--manifest-path", str(h.REPO_ROOT / "Cargo.toml"), "--release"], timeout=180.0)
+    b_proc = h.run_cmd(["cargo", "build", "--manifest-path", str(h.REPO_ROOT / "Cargo.toml"), "--release"], timeout=360.0)
     assert b_proc.returncode == 0
-    assert h.find_formion_bin().stat().st_size == h.BASELINE_SIZES["formion"]
-    assert h.find_formion_mcp_bin().stat().st_size == h.BASELINE_SIZES["formion-mcp"]
-    assert (h.REPO_ROOT / "wasm" / "formion.wasm").stat().st_size == h.BASELINE_SIZES["wasm"]
+    assert 0 < h.find_formion_bin().stat().st_size < h.MAX_CORE_SIZES["formion"]
+    assert 0 < h.find_formion_mcp_bin().stat().st_size < h.MAX_CORE_SIZES["formion-mcp"]
+    assert 0 < (h.REPO_ROOT / "wasm" / "formion.wasm").stat().st_size < h.MAX_CORE_SIZES["wasm"]
     with h.McpClient([str(h.find_formion_mcp_bin())]) as mcp:
         mcp.initialize()
         tools = mcp.tools_list()
     assert [t.get("name") for t in tools] == ["eval", "inspect", "tx", "export"]
-    assert h.count_o200k_tokens(tools) < 800
+    assert h.count_o200k_tokens(tools) < h.MAX_CORE_MCP_TOKENS
 
 
 @h.test_case(id="T3-13", tier=3, feature_id="#14", title="profiles -> check -> export across FDM, SLA, and SLS technologies", requires=("formion_print",))

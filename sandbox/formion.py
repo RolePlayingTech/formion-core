@@ -97,6 +97,7 @@ def find_binary(bin_path: str | os.PathLike[str] | None = None) -> str:
         [
             here / _BIN_NAME,
             here / "formion",
+            here.parent / "target" / "release" / _BIN_NAME,
             Path(tempfile.gettempdir()) / _BIN_NAME,
             Path("/opt/bin/formion"),  # AWS Lambda Layer default bin path
             Path("/mnt/data/formion"),  # ChatGPT VM uploaded file path
@@ -120,17 +121,35 @@ def find_binary(bin_path: str | os.PathLike[str] | None = None) -> str:
 def spec(
     *,
     dialect: str = "pipe",
+    topic: str | None = None,
     gbnf: bool = False,
     bin_path: str | os.PathLike[str] | None = None,
 ) -> str:
-    """Return the compact Formion-Pipe spec (~355 tokens) or formal GBNF grammar."""
+    """Return the compact Formion-Pipe spec, a progressive topic spec, or formal GBNF grammar."""
     args = [find_binary(bin_path), "spec", "--dialect", dialect]
+    if topic is not None:
+        args.extend(["--topic", topic])
     if gbnf:
         args.append("--gbnf")
-    res = subprocess.run(args, capture_output=True, text=True, check=False)
+    res = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", check=False)
     if res.returncode != 0:
         raise RuntimeError((res.stderr or res.stdout).strip())
     return res.stdout
+
+
+def doctor(
+    *,
+    as_json: bool = True,
+    bin_path: str | os.PathLike[str] | None = None,
+) -> dict[str, Any] | str:
+    """Run offline self-check (CSG, assertions, animation, glTF 2.0, PNG rendering, Blender)."""
+    args = [find_binary(bin_path), "doctor"]
+    if as_json:
+        args.append("--json")
+    res = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", check=False)
+    if res.returncode != 0:
+        raise RuntimeError((res.stderr or res.stdout).strip())
+    return json.loads(res.stdout) if as_json else res.stdout
 
 
 def eval_pipe(
@@ -140,6 +159,8 @@ def eval_pipe(
     dialect: str = "pipe",
     unit: str | None = None,
     scene: bool = False,
+    time: float | None = None,
+    clip: str | None = None,
     out: str | os.PathLike[str] | None = None,
     render: str | os.PathLike[str] | None = None,
     view: str | None = None,
@@ -160,6 +181,10 @@ def eval_pipe(
         args.extend(["--unit", unit])
     if scene:
         args.append("--scene")
+    if time is not None:
+        args.extend(["--time", str(time)])
+    if clip is not None:
+        args.extend(["--clip", clip])
     if as_json:
         args.append("--json")
     if out is not None:
@@ -171,7 +196,7 @@ def eval_pipe(
     if draw is not None:
         args.extend(["--draw", str(draw)])
 
-    res = subprocess.run(args, input=code, capture_output=True, text=True, check=False)
+    res = subprocess.run(args, input=code, capture_output=True, text=True, encoding="utf-8", check=False)
     if res.returncode != 0:
         detail = (res.stderr or res.stdout).strip()
         raise RuntimeError(f"formion eval failed (exit {res.returncode}): {detail}")
@@ -184,13 +209,29 @@ def export_mesh(
     *,
     strict: bool = True,
     dialect: str = "pipe",
+    unit: str | None = None,
+    scene: bool = False,
+    time: float | None = None,
+    clip: str | None = None,
     bin_path: str | os.PathLike[str] | None = None,
 ) -> bytes:
     """Evaluate a Formion-Pipe script and return exported bytes (.glb/.step/.3mf/.stl/.obj)."""
     ext = fmt.lstrip(".").lower()
+    if not ext or not ext.isalnum():
+        raise ValueError(f"invalid export format {fmt!r}: expected alphanumeric extension like 'glb', 'step', '3mf', 'stl', or 'obj'")
     with tempfile.TemporaryDirectory(prefix="formion_") as tmp:
         out_path = Path(tmp) / f"part.{ext}"
-        eval_pipe(code, strict=strict, dialect=dialect, out=out_path, bin_path=bin_path)
+        eval_pipe(
+            code,
+            strict=strict,
+            dialect=dialect,
+            unit=unit,
+            scene=scene,
+            time=time,
+            clip=clip,
+            out=out_path,
+            bin_path=bin_path,
+        )
         return out_path.read_bytes()
 
 
@@ -200,15 +241,25 @@ def render_png(
     *,
     strict: bool = True,
     dialect: str = "pipe",
+    unit: str | None = None,
+    scene: bool = False,
+    view: str | None = None,
+    time: float | None = None,
+    clip: str | None = None,
     bin_path: str | os.PathLike[str] | None = None,
 ) -> bytes:
-    """Evaluate a Formion-Pipe script and return a 4-view studio PNG as bytes."""
+    """Evaluate a Formion-Pipe script and return a studio, diagnostic, or storyboard PNG as bytes."""
     with tempfile.TemporaryDirectory(prefix="formion_") as tmp:
         png_path = Path(tmp) / "preview.png"
         eval_pipe(
             code,
             strict=strict,
             dialect=dialect,
+            unit=unit,
+            scene=scene,
+            view=view,
+            time=time,
+            clip=clip,
             render=png_path,
             size=size,
             bin_path=bin_path,
@@ -221,12 +272,26 @@ def draw_svg(
     *,
     strict: bool = True,
     dialect: str = "pipe",
+    unit: str | None = None,
+    scene: bool = False,
+    time: float | None = None,
+    clip: str | None = None,
     bin_path: str | os.PathLike[str] | None = None,
 ) -> str:
     """Evaluate a Formion-Pipe script and return a dimensioned 1200x900 SVG blueprint."""
     with tempfile.TemporaryDirectory(prefix="formion_") as tmp:
         svg_path = Path(tmp) / "blueprint.svg"
-        eval_pipe(code, strict=strict, dialect=dialect, draw=svg_path, bin_path=bin_path)
+        eval_pipe(
+            code,
+            strict=strict,
+            dialect=dialect,
+            unit=unit,
+            scene=scene,
+            time=time,
+            clip=clip,
+            draw=svg_path,
+            bin_path=bin_path,
+        )
         return svg_path.read_text(encoding="utf-8")
 
 

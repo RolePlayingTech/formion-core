@@ -827,6 +827,40 @@ fn clearance_against_prepared(
 }
 
 /// Stateless revolute articulation clearance sweep: rotates `part` around `(origin, axis)` from
+fn safe_unit_vec(v: Vec3) -> Option<Vec3> {
+    if !v.is_finite() {
+        return None;
+    }
+    let m = v.x.abs().max(v.y.abs()).max(v.z.abs());
+    if !m.is_finite() || m <= 1e-18 {
+        return None;
+    }
+    let scaled = Vec3::new(v.x / m, v.y / m, v.z / m);
+    let len = scaled.len();
+    if !len.is_finite() || len <= 1e-18 {
+        return None;
+    }
+    let u = scaled * (1.0 / len);
+    if u.is_finite() && u.len_sq() > 0.5 {
+        Some(u)
+    } else {
+        None
+    }
+}
+
+fn safe_vec_norm(v: Vec3) -> f64 {
+    if !v.is_finite() {
+        return f64::INFINITY;
+    }
+    let m = v.x.abs().max(v.y.abs()).max(v.z.abs());
+    if m == 0.0 {
+        return 0.0;
+    }
+    let scaled = Vec3::new(v.x / m, v.y / m, v.z / m);
+    scaled.len() * m
+}
+
+/// Stateless revolute articulation clearance sweep: rotates `part` around `(origin, axis)` from
 /// `0` to `deg` (plus overtravel `tol` degrees when `tol > 0`), always evaluating exact endpoints.
 pub fn swing_clearance(
     part: &PolyMesh,
@@ -837,7 +871,10 @@ pub fn swing_clearance(
     steps: usize,
     tol: f64,
 ) -> Result<SweepClearanceReport, String> {
-    if !origin.is_finite() || !axis.is_finite() || axis.len_sq() <= 1e-18 {
+    let Some(unit_axis) = safe_unit_vec(axis) else {
+        return Err("swing_clear requires finite origin and non-zero axis".into());
+    };
+    if !origin.is_finite() {
         return Err("swing_clear requires finite origin and non-zero axis".into());
     }
     if !deg.is_finite() || !tol.is_finite() || tol < 0.0 {
@@ -849,7 +886,6 @@ pub fn swing_clearance(
     if !part.verts.iter().all(|v| v.is_finite()) || !obstacle.verts.iter().all(|v| v.is_finite()) {
         return Err("swing_clear requires meshes with finite vertices".into());
     }
-    let unit_axis = axis.normalized();
     let tris_b = mesh_tris(obstacle);
     if tris_b.is_empty() || mesh_tris(part).is_empty() {
         return Err("swing_clear requires meshes with valid triangles".into());
@@ -861,6 +897,15 @@ pub fn swing_clearance(
         None
     };
 
+    let raw_span = safe_vec_norm(part.aabb().size());
+    if !raw_span.is_finite() {
+        return Err("swing_clear part bounding box overflowed finite range".into());
+    }
+    let part_span = raw_span.max(1e-12);
+    let origin_mag = safe_vec_norm(origin);
+    if !origin_mag.is_finite() || !(1e12 * part_span).is_finite() || origin_mag > 1e12 * part_span {
+        return Err("swing_clear origin magnitude exceeds double-precision range relative to part size".into());
+    }
     let params = sample_sweep_params(deg, steps, tol);
     let mut pose = part.clone();
     let mut min_clear = f64::INFINITY;
@@ -870,7 +915,13 @@ pub fn swing_clearance(
     for (idx, &ang_deg) in params.iter().enumerate() {
         let rad = ang_deg.to_radians();
         for (dst, &src) in pose.verts.iter_mut().zip(&part.verts) {
-            *dst = rotate_around_axis(src, origin, unit_axis, rad);
+            let p = rotate_around_axis(src, origin, unit_axis, rad);
+            if !p.is_finite() {
+                return Err(format!(
+                    "swing_clear pose overflowed to non-finite coordinates at {ang_deg:.2}deg"
+                ));
+            }
+            *dst = p;
         }
         let rep = clearance_against_prepared(&pose, obstacle, &tris_b, bvh_b.as_ref(), &bbb);
         let mid = [
@@ -913,9 +964,9 @@ pub fn slide_clearance(
     steps: usize,
     tol: f64,
 ) -> Result<SweepClearanceReport, String> {
-    if !dir.is_finite() || dir.len_sq() <= 1e-18 {
+    let Some(unit_dir) = safe_unit_vec(dir) else {
         return Err("slide_clear requires finite non-zero direction".into());
-    }
+    };
     if !dist.is_finite() || !tol.is_finite() || tol < 0.0 {
         return Err("slide_clear requires finite dist and non-negative tol".into());
     }
@@ -925,7 +976,6 @@ pub fn slide_clearance(
     if !part.verts.iter().all(|v| v.is_finite()) || !obstacle.verts.iter().all(|v| v.is_finite()) {
         return Err("slide_clear requires meshes with finite vertices".into());
     }
-    let unit_dir = dir.normalized();
     let tris_b = mesh_tris(obstacle);
     if tris_b.is_empty() || mesh_tris(part).is_empty() {
         return Err("slide_clear requires meshes with valid triangles".into());
@@ -937,6 +987,15 @@ pub fn slide_clearance(
         None
     };
 
+    let raw_span = safe_vec_norm(part.aabb().size());
+    if !raw_span.is_finite() {
+        return Err("slide_clear part bounding box overflowed finite range".into());
+    }
+    let part_span = raw_span.max(1e-12);
+    let travel = dist.abs() + tol;
+    if !travel.is_finite() || !(1e12 * part_span).is_finite() || travel > 1e12 * part_span {
+        return Err("slide_clear travel distance exceeds double-precision range relative to part size".into());
+    }
     let params = sample_sweep_params(dist, steps, tol);
     let mut pose = part.clone();
     let mut min_clear = f64::INFINITY;
@@ -946,7 +1005,13 @@ pub fn slide_clearance(
     for (idx, &d) in params.iter().enumerate() {
         let delta = unit_dir * d;
         for (dst, &src) in pose.verts.iter_mut().zip(&part.verts) {
-            *dst = src + delta;
+            let p = src + delta;
+            if !p.is_finite() {
+                return Err(format!(
+                    "slide_clear pose overflowed to non-finite coordinates at distance {d:.3}"
+                ));
+            }
+            *dst = p;
         }
         let rep = clearance_against_prepared(&pose, obstacle, &tris_b, bvh_b.as_ref(), &bbb);
         let mid = [

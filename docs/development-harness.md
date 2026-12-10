@@ -132,17 +132,18 @@ Before committing any significant feature or security fix:
 
 Measured directly on this host (`rustc 1.100.1`, `node v22.14.0`, `python 3.12.3`) before Formion Iteration 1 (`Baseline`) and after Formion Iteration 4 (`Current`, including security confinement, spatial assertions + kinematic sweeps, procedural animation engine + glTF 2.0 animations + storyboard renderer, diagnostic `wire`/`section`/`scale` views, `doctor`, and `stdlib`):
 
-| Workload / Artifact | Pre-Iter-1 Baseline | Post-Iter-4 Current | Notes |
+| Workload / Artifact | Pre-Iter-1 Baseline | Current (Post-Hardening) | Notes |
 | --- | ---: | ---: | --- |
-| `wasm/formion.wasm` | 1,655,101 B (1,616.3 KiB) | 1,807,163 B (1,764.8 KiB) | Without `wasm-opt` (CI runs `wasm-opt -Oz`); npm tarball = **796.7 kB** (37 files, 0 deps) |
-| `target/release/formion.exe` | 3,490,304 B | 3,871,232 B | Windows x86_64 GNU + `rust-lld` |
-| `target/release/formion-mcp.exe` | 3,497,984 B | 3,815,936 B | Windows x86_64 GNU + `rust-lld` |
+| `wasm/formion.wasm` | 1,655,101 B (1,616.3 KiB) | 1,828,916 B (1,786.1 KiB) | Without `wasm-opt`; npm tarball = **804.6 kB** (37 files, 0 deps) |
+| `target/release/formion.exe` | 3,490,304 B | 3,904,000 B | Windows x86_64 GNU + `rust-lld` |
+| `target/release/formion-mcp.exe` | 3,497,984 B | 3,874,304 B | Windows x86_64 GNU + `rust-lld` |
 | MCP `tools/list` (`cl100k_base`) | 1,025 tokens (3,215 chars) | 1,085 tokens (3,400 chars) | 4 tools only (+60 tokens total); exact Native = WASM JSON parity (`SPEC_PIPE` = 667 tokens) |
-| `doctor --json` self-check | — | 3.37 ms (native) / 38.96 ms (WASM) | Core checks only (before Blender probe): CSG + `assert` + `anim` + `anim_clear` + glTF 2.0 + 4 PNG views |
-| End-to-end CSG flange + `assert` + `.glb` | — | 11.0 ms median (min 8.5 ms) | Cold native process (`bench/verify_formion.py`, 5 runs) |
-| End-to-end animated assembly + `anim_clear(20)` + `.glb` | — | 15.9 ms median (min 13.8 ms) | Cold native process (`bench/verify_formion.py`, 5 runs) |
-| End-to-end 4-frame storyboard `.png` (512px) | — | 17.9 ms median (min 16.5 ms) | Pure-Rust CPU rasterizer, zero GPU |
-| End-to-end `section` cutaway `.png` (512px) | — | 11.5 ms median (min 11.1 ms) | Pure-Rust CPU rasterizer, zero GPU |
+| `doctor --json` self-check | — | 2.5 ms (native) / 34.4 ms (WASM) | Core checks only (before Blender probe): CSG + `assert` + `anim` + `anim_clear` + glTF 2.0 + 4 PNG views |
+| End-to-end CSG flange + `assert` + `.glb` | — | 8.1 ms median (min 7.4 ms) | Cold native process (`bench/verify_formion.py`, 5 runs) |
+| End-to-end animated assembly + `anim_clear(20)` + `.glb` | — | 12.2 ms median (min 11.7 ms) | Cold native process (`bench/verify_formion.py`, 5 runs) |
+| End-to-end 4-frame storyboard `.png` (512px) | — | 16.0 ms median (min 14.3 ms) | Pure-Rust CPU rasterizer, zero GPU |
+| End-to-end `section` cutaway `.png` (512px) | — | 9.7 ms median (min 9.4 ms) | Per-part material-preserving cutaway, zero GPU |
+| Full E2E + CSG parity suites | — | 222/222 E2E + 172/172 CSG | `tests/e2e/run_e2e.py` (0 skipped) & `bench/csg_parity.py` (including 141 stress-matrix scenes) |
 | CSG `mill_slots_bores` (1,688 F) | 13.7 ms | 14.2 ms | `WT=ok NM=0 B=0` |
 | CSG `seq24_bosses_union` (3,140 F) | 17.9 ms | 18.8 ms | `WT=ok NM=0 B=0` |
 | CSG `plate20_batch` (2,736 F) | 21.2 ms | 21.7 ms | `WT=ok NM=0 B=0` |

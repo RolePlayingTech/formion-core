@@ -643,27 +643,28 @@ fn bisect_plane_direct(
     // Extract open directed boundary half-edges from `out`: every unpaired `(u -> v)` needs
     // a matching cap half-edge `(v -> u)` so the cap seals the cut plane with outward normal `+dir`.
     // Use BTreeMap so loop extraction and cap triangulation are 100% deterministic across native & WASM.
-    let mut directed: std::collections::BTreeMap<(usize, usize), usize> =
+    let mut directed: std::collections::BTreeMap<(usize, usize), (usize, u16)> =
         std::collections::BTreeMap::new();
     for f in &out.faces {
         let n = f.verts.len();
         for i in 0..n {
             let u = f.verts[i];
             let v = f.verts[(i + 1) % n];
-            *directed.entry((u, v)).or_insert(0) += 1;
+            let entry = directed.entry((u, v)).or_insert((0, f.mat_id));
+            entry.0 += 1;
         }
     }
-    let mut next_map: std::collections::BTreeMap<usize, Vec<usize>> =
+    let mut next_map: std::collections::BTreeMap<usize, Vec<(usize, u16)>> =
         std::collections::BTreeMap::new();
     let mut boundary_count = 0usize;
-    for (&(u, v), &cnt) in &directed {
-        let rev_cnt = directed.get(&(v, u)).copied().unwrap_or(0);
+    for (&(u, v), &(cnt, mat_id)) in &directed {
+        let rev_cnt = directed.get(&(v, u)).map_or(0, |&(c, _)| c);
         if cnt > rev_cnt {
             if cnt - rev_cnt != 1 {
                 return None;
             }
             // Cap uses reversed direction `(v -> u)` so cap normal aligns with `+dir`.
-            next_map.entry(v).or_default().push(u);
+            next_map.entry(v).or_default().push((u, mat_id));
             boundary_count += 1;
         }
     }
@@ -687,10 +688,13 @@ fn bisect_plane_direct(
     };
 
     // Stitch boundary half-edges into closed loops (if a vertex has degree > 1, turn sharpest right).
-    let mut loops: Vec<Vec<usize>> = Vec::new();
+    let mut loops: Vec<(Vec<usize>, u16)> = Vec::new();
     while let Some((&start, nexts)) = next_map.iter().find(|(_, vs)| !vs.is_empty()) {
-        let first_next = nexts[0];
+        let (first_next, first_mat) = nexts[0];
         let mut loop_v = vec![start];
+        let mut mat_weights: std::collections::BTreeMap<u16, f64> = std::collections::BTreeMap::new();
+        let edge_len = (out.verts[first_next] - out.verts[start]).len().max(1e-12);
+        *mat_weights.entry(first_mat).or_insert(0.0) += edge_len;
         if let Some(vs) = next_map.get_mut(&start) {
             vs.remove(0);
         }
@@ -715,7 +719,7 @@ fn bisect_plane_direct(
                 let in_ang = (-in_dy).atan2(-in_dx);
                 let mut best_i = 0usize;
                 let mut best_ang = f64::INFINITY;
-                for (ci, &nv) in cands.iter().enumerate() {
+                for (ci, &(nv, _)) in cands.iter().enumerate() {
                     let pn = proj2d(nv);
                     let ang = (pn.1 - p_cur.1).atan2(pn.0 - p_cur.0);
                     let mut diff = ang - in_ang;
@@ -729,25 +733,33 @@ fn bisect_plane_direct(
                 }
                 best_i
             };
-            let nxt = cands.remove(pick);
+            let (nxt, edge_mat) = cands.remove(pick);
+            let elen = (out.verts[nxt] - out.verts[cur]).len().max(1e-12);
+            *mat_weights.entry(edge_mat).or_insert(0.0) += elen;
             prev = cur;
             cur = nxt;
         }
         if cur != start || loop_v.len() < 3 {
             return None;
         }
-        loops.push(loop_v);
+        let loop_mat = mat_weights
+            .into_iter()
+            .fold((0u16, -1.0f64), |(best_m, best_w), (m, w)| {
+                if w > best_w { (m, w) } else { (best_m, best_w) }
+            })
+            .0;
+        loops.push((loop_v, loop_mat));
     }
 
     // Partition loops by signed 2D area: positive => CCW outer loop, negative => CW inner hole.
-    type OuterLoop2d = (Vec<(f64, f64)>, Vec<usize>, f64);
+    type OuterLoop2d = (Vec<(f64, f64)>, Vec<usize>, f64, u16);
     let mut outers: Vec<OuterLoop2d> = Vec::new();
     let mut holes: Vec<crate::curves::HoleLoop2d> = Vec::new();
-    for lv in loops {
+    for (lv, loop_mat) in loops {
         let pts: Vec<(f64, f64)> = lv.iter().map(|&vi| proj2d(vi)).collect();
         let area = crate::curves::poly_area_2d(&pts);
         if area > 1e-12 {
-            outers.push((pts, lv, area));
+            outers.push((pts, lv, area, loop_mat));
         } else if area < -1e-12 {
             holes.push((pts, lv));
         }
@@ -761,7 +773,7 @@ fn bisect_plane_direct(
     for (h_pts, h_idx) in holes {
         let probe = h_pts[0];
         let mut best_outer: Option<(usize, f64)> = None;
-        for (oi, (o_pts, _, o_area)) in outers.iter().enumerate() {
+        for (oi, (o_pts, _, o_area, _)) in outers.iter().enumerate() {
             if crate::curves::pt_in_poly_2d(probe, o_pts)
                 && best_outer.is_none_or(|(_, ba)| *o_area < ba)
             {
@@ -772,13 +784,14 @@ fn bisect_plane_direct(
         assigned_holes[oi].push((h_pts, h_idx));
     }
 
-    for ((o_pts, o_idx, _), o_holes) in outers.into_iter().zip(assigned_holes) {
+    for ((o_pts, o_idx, _, loop_mat), o_holes) in outers.into_iter().zip(assigned_holes) {
         let cap_tris = crate::curves::triangulate_polygon_with_holes_2d(&o_pts, &o_idx, &o_holes);
         if cap_tris.is_empty() {
             return None;
         }
         for [a, b, c] in cap_tris {
-            out.add_face(smallvec![a, b, c], op_id, Some("bisect_cap"));
+            let fi = out.add_face(smallvec![a, b, c], op_id, Some("bisect_cap"));
+            out.faces[fi].mat_id = loop_mat;
         }
     }
 
@@ -823,6 +836,32 @@ pub fn bisect_mesh(
     let center_proj = bb.center() - n * (bb.center().dot(n) - offset);
     let base_c = if center_proj.x.is_finite() { center_proj } else { p_plane };
     let mut cutter = PolyMesh::new();
+    cutter.materials = mesh.materials.clone();
+    // Pick the dominant material among faces straddling the cut plane (fallback: all faces).
+    let dominant_cap_mat = {
+        let mut straddle_counts: std::collections::BTreeMap<u16, usize> = std::collections::BTreeMap::new();
+        let mut all_counts: std::collections::BTreeMap<u16, usize> = std::collections::BTreeMap::new();
+        for f in &mesh.faces {
+            *all_counts.entry(f.mat_id).or_insert(0) += 1;
+            let mut min_d = f64::INFINITY;
+            let mut max_d = f64::NEG_INFINITY;
+            for &vi in &f.verts {
+                if let Some(&p) = mesh.verts.get(vi) {
+                    let d = p.dot(dir);
+                    min_d = min_d.min(d);
+                    max_d = max_d.max(d);
+                }
+            }
+            if min_d <= d_plane + 1e-9 && max_d >= d_plane - 1e-9 {
+                *straddle_counts.entry(f.mat_id).or_insert(0) += 1;
+            }
+        }
+        let table = if !straddle_counts.is_empty() { straddle_counts } else { all_counts };
+        table
+            .into_iter()
+            .fold((0u16, 0usize), |(bm, bc), (m, c)| if c > bc { (m, c) } else { (bm, bc) })
+            .0
+    };
     let hs = span * 0.5;
     let c0 = [
         base_c - u * hs - v * hs,
@@ -842,7 +881,10 @@ pub fn bisect_mesh(
         b_idx[i] = cutter.add_vert(c0[i]);
         t_idx[i] = cutter.add_vert(c1[i]);
     }
-    cutter.add_face(smallvec![b_idx[0], b_idx[3], b_idx[2], b_idx[1]], op_id, Some("bisect_cap"));
+    let cap_fi = cutter.add_face(smallvec![b_idx[0], b_idx[3], b_idx[2], b_idx[1]], op_id, Some("bisect_cap"));
+    if !cutter.materials.is_empty() {
+        cutter.faces[cap_fi].mat_id = dominant_cap_mat;
+    }
     cutter.add_face(smallvec![t_idx[0], t_idx[1], t_idx[2], t_idx[3]], op_id, Some("cutter"));
     for i in 0..4 {
         let ni = (i + 1) % 4;

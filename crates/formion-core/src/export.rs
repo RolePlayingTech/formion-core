@@ -470,10 +470,18 @@ pub(crate) fn write_named_glb_bytes(
     unit: Unit,
     name: &str,
 ) -> Result<Vec<u8>, String> {
+    ensure_finite_verts(mesh, "GLB", false)?;
     let has_mats = !mesh.materials.is_empty();
     let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit());
     if prims.is_empty() {
         return Err("cannot export empty mesh to GLB".into());
+    }
+    for p in &prims {
+        if !p.bmin.iter().chain(&p.bmax).all(|v| v.is_finite())
+            || !p.positions.iter().all(|v| v.iter().all(|c| c.is_finite()))
+        {
+            return Err("cannot export mesh whose coordinates overflow f32 to GLB".into());
+        }
     }
 
     let est_bytes: usize = prims
@@ -815,6 +823,7 @@ pub fn write_scene_glb_bytes_with_options_and_anims(
 
     for (pi, arc_mesh) in prototypes.iter().enumerate() {
         let mesh = arc_mesh.as_ref();
+        ensure_finite_verts(mesh, "GLB", false)?;
         let has_mats = !mesh.materials.is_empty();
         let packed = pack_glb_primitives(mesh, opts.yup, k);
         if packed.is_empty() {
@@ -823,8 +832,10 @@ pub fn write_scene_glb_bytes_with_options_and_anims(
 
         let mut prims: Vec<serde_json::Value> = Vec::with_capacity(packed.len());
         for p in &packed {
-            if !p.bmin.iter().chain(&p.bmax).all(|v| v.is_finite()) {
-                return Err("mesh contains non-finite vertex coordinates".into());
+            if !p.bmin.iter().chain(&p.bmax).all(|v| v.is_finite())
+                || !p.positions.iter().all(|v| v.iter().all(|c| c.is_finite()))
+            {
+                return Err("mesh contains non-finite or f32-overflowing vertex coordinates".into());
             }
             while (bin.len() & 3) != 0 { bin.push(0); }
             let pos_off = bin.len();
@@ -955,7 +966,20 @@ pub fn write_scene_glb_bytes_with_options_and_anims(
         }
     };
 
-    let emit_trs_node = |name: &str, mesh_idx: usize, trs: crate::instancing::Trs| -> serde_json::Value {
+    let ensure_finite_f32_trs = |trs: &crate::instancing::Trs, label: &str| -> Result<(), String> {
+        let ok = trs.translation.iter().all(|&c| c.is_finite() && (c as f32).is_finite())
+            && trs.rotation.iter().all(|&c| c.is_finite() && (c as f32).is_finite())
+            && trs.scale.iter().all(|&c| c.is_finite() && (c as f32).is_finite());
+        if !ok {
+            return Err(format!(
+                "cannot export GLB node '{label}': transform overflows finite f32 range"
+            ));
+        }
+        Ok(())
+    };
+
+    let emit_trs_node = |name: &str, mesh_idx: usize, trs: crate::instancing::Trs| -> Result<serde_json::Value, String> {
+        ensure_finite_f32_trs(&trs, name)?;
         let mut node_obj = serde_json::json!({"name": name, "mesh": mesh_idx});
         if trs.has_translation() {
             node_obj["translation"] = serde_json::json!([
@@ -979,7 +1003,7 @@ pub fn write_scene_glb_bytes_with_options_and_anims(
                 trs.scale[2] as f32
             ]);
         }
-        node_obj
+        Ok(node_obj)
     };
 
     let mut used_gpu_instancing = false;
@@ -1053,7 +1077,7 @@ pub fn write_scene_glb_bytes_with_options_and_anims(
                 );
                 let node_idx_before = gltf_nodes.len();
                 push_child_node(
-                    emit_trs_node(inst.name, mesh_idx, gtrs),
+                    emit_trs_node(inst.name, mesh_idx, gtrs)?,
                     inst.group,
                     &mut gltf_nodes,
                     &mut root_node_indices,
@@ -1110,7 +1134,7 @@ pub fn write_scene_glb_bytes_with_options_and_anims(
                             let one = &instances[batch[0]];
                             let gtrs = one.trs.to_gltf_space(opts.yup, k);
                             push_child_node(
-                                emit_trs_node(one.name, mesh_idx, gtrs),
+                                emit_trs_node(one.name, mesh_idx, gtrs)?,
                                 grp_opt,
                                 &mut gltf_nodes,
                                 &mut root_node_indices,
@@ -1123,6 +1147,10 @@ pub fn write_scene_glb_bytes_with_options_and_anims(
                             .iter()
                             .map(|&ii| instances[ii].trs.to_gltf_space(opts.yup, k))
                             .collect();
+                        let base_name_chk = instances[batch[0]].name;
+                        for t in &gtrs_list {
+                            ensure_finite_f32_trs(t, base_name_chk)?;
+                        }
                         let any_rot = gtrs_list.iter().any(|t| t.has_rotation());
                         let any_scale = gtrs_list.iter().any(|t| t.has_scale());
 
@@ -1463,7 +1491,20 @@ fn write_named_glb(
     w.flush().map_err(|e| e.to_string())
 }
 
+fn ensure_finite_verts(mesh: &PolyMesh, fmt: &str, require_f32: bool) -> Result<(), String> {
+    for v in &mesh.verts {
+        if !v.is_finite() {
+            return Err(format!("cannot export mesh with non-finite coordinates to {fmt}"));
+        }
+        if require_f32 && (!((v.x as f32).is_finite()) || !((v.y as f32).is_finite()) || !((v.z as f32).is_finite())) {
+            return Err(format!("cannot export mesh whose coordinates overflow f32 to {fmt}"));
+        }
+    }
+    Ok(())
+}
+
 pub fn write_obj_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
+    ensure_finite_verts(mesh, "OBJ", false)?;
     let mut out = Vec::with_capacity(mesh.verts.len() * 32 + mesh.faces.len() * 20);
     writeln!(out, "# Exported by formion-core 0.4").map_err(|e| e.to_string())?;
     for v in &mesh.verts {
@@ -1496,6 +1537,7 @@ pub fn write_scene_obj_bytes(parts: &[(&str, &PolyMesh)]) -> Result<Vec<u8>, Str
         if mesh.verts.is_empty() || mesh.faces.is_empty() {
             continue;
         }
+        ensure_finite_verts(mesh, "OBJ", false)?;
         let clean_name: String = name
             .chars()
             .map(|c| if c.is_whitespace() { '_' } else { c })
@@ -1526,6 +1568,7 @@ pub fn write_obj(mesh: &PolyMesh, path: &Path) -> Result<(), String> {
 }
 
 pub fn write_stl_binary_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
+    ensure_finite_verts(mesh, "STL", true)?;
     type StlTri = ([f32; 3], [f32; 3], [f32; 3], [f32; 3]);
     let mut tris: Vec<StlTri> = Vec::new();
     for fi in 0..mesh.faces.len() {
@@ -1666,6 +1709,7 @@ pub fn write_3mf_bytes_with_unit(mesh: &PolyMesh, unit: Unit) -> Result<Vec<u8>,
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("cannot export empty mesh to 3MF".into());
     }
+    ensure_finite_verts(mesh, "3MF", false)?;
     let mut model = String::with_capacity(mesh.verts.len() * 48 + mesh.faces.len() * 40 + 512);
     model.push_str(&format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><model unit="{}" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices>"#,
@@ -1695,6 +1739,9 @@ pub fn write_scene_3mf_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit) 
         .collect();
     if non_empty.is_empty() {
         return Err("cannot export empty scene to 3MF".into());
+    }
+    for &(_, mesh) in &non_empty {
+        ensure_finite_verts(mesh, "3MF", false)?;
     }
     let est_v: usize = non_empty.iter().map(|(_, m)| m.verts.len()).sum();
     let est_f: usize = non_empty.iter().map(|(_, m)| m.faces.len()).sum();
@@ -2193,6 +2240,9 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
         .collect();
     if non_empty.is_empty() {
         return Err("cannot export empty scene to STEP".into());
+    }
+    for &(_, mesh) in &non_empty {
+        ensure_finite_verts(mesh, "STEP", false)?;
     }
     let est_v: usize = non_empty.iter().map(|(_, m)| m.verts.len()).sum();
     let est_f: usize = non_empty.iter().map(|(_, m)| m.faces.len()).sum();
