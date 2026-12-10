@@ -33,7 +33,14 @@ npm run build:wasm
 npm test
 npm pack --dry-run
 
-# 4. Hygiene & knowledge-base checks
+# 4. Independent geometry, glTF 2.0 animation & Native=WASM parity verification
+python3 bench/verify_formion.py
+
+# 5. Offline runtime self-checks (Native & WASM)
+./target/release/sculta doctor --json
+node bin/sculta.mjs doctor --json
+
+# 6. Hygiene & knowledge-base checks
 python3 scripts/check_local_paths.py
 python3 research/scripts/validate_kb.py
 ```
@@ -79,9 +86,27 @@ cargo test --locked --release -p sculta-core --test fuzz_invariants \
 
 # Language parser & macro/comprehension fuzzing
 cargo test --locked --release -p sculta-lang --test fuzz_expressiveness -- --nocapture
+
+# Procedural animation, glTF 2.0 schema, diagnostic views & stdlib fuzzing (100 random clips)
+cargo test --locked --release -p sculta-lang --test diagnostics_and_stdlib -- --nocapture
 ```
 
 ## 4. Real Benchmarks & Independent Geometry Verification
+
+### Independent Multi-Format, glTF 2.0 & Parity Verifier (`bench/verify_formion.py`)
+
+`bench/verify_formion.py` independently parses exported `.stl`, `.obj`, `.3mf`, `.step`, `.glb` (including core glTF 2.0 `"animations"`), and `.png` outputs using pure Python + NumPy — without relying on `sculta-core`'s own invariant checker — and verifies:
+
+- Half-edge manifoldness (`NM=0`, `B=0`), Euler characteristic (`chi = V - E + F`, genus `g`), and exact signed tetrahedral volume against analytical expectations.
+- Strict glTF 2.0 animation compliance (monotonic non-negative `f32` timestamps with `min`/`max`, normalized hemisphere-aligned unit rotation quaternions, zero `target` on animation `bufferViews`, zero extensions).
+- Native vs WASM parity across all formats, `doctor --json`, `--time` posed multi-object `.3mf` exports, storyboard PNGs (`view="anim"`), and diagnostic views (`wire`, `section`, `scale`).
+- Cold-process end-to-end wall-clock latency benchmarks across CSG + `assert`, animated `anim_clear` + `.glb`, 4-frame storyboard `.png`, and `section` cutaway `.png`.
+
+```bash
+python3 bench/verify_formion.py
+```
+
+`bench/verify_occt_step.py --suite` additionally validates analytic B-Rep `.step` exports against OpenCASCADE in CI.
 
 ### CSG Performance & Parity Benchmark
 
@@ -93,11 +118,6 @@ python3 bench/csg_bench.py --bin target/release/sculta --reps 5
 python3 bench/csg_bench.py --bin target/release/sculta --baseline /path/to/baseline/sculta --reps 5
 ```
 
-### Independent Geometry & Format Verification
-
-`bench/verify_occt_step.py --suite` validates analytic B-Rep `.step` exports against OpenCASCADE in CI.
-Local independent geometry verification (planned `bench/verify_formion.py`) will validate exported `.stl`, `.obj`, `.glb` (including glTF 2.0 animations), `.3mf`, `.step`, `.svg`, and `.png` files independently of `sculta-core`'s own invariant checker using pure Python + NumPy/SciPy (tetrahedral signed volume, half-edge manifoldness, Euler characteristic, Native-vs-WASM parity, and wall-clock latency).
-
 ## 5. Subagent Code Review & Integration Protocol
 
 Before committing any significant feature or security fix:
@@ -108,21 +128,29 @@ Before committing any significant feature or security fix:
 4. Update `ROADMAP.md`, `PROVENANCE.md`, and this harness whenever capabilities, budgets, or measured baselines change.
 5. Commit cleanly on `main` only when all gates pass. Never publish external packages or deploy services without explicit authorization.
 
-## 6. Baseline Measurements (2026-12-10, Windows x86_64)
+## 6. Baseline & Current Measurements (2026-12-10, Windows x86_64)
 
-Measured directly on this host (`rustc 1.100.1`, `node v22.14.0`, `python 3.12.3`) prior to Formion Iteration 1 changes:
+Measured directly on this host (`rustc 1.100.1`, `node v22.14.0`, `python 3.12.3`) before Formion Iteration 1 (`Baseline`) and after Formion Iteration 4 (`Current`, including security confinement, spatial assertions + kinematic sweeps, procedural animation engine + glTF 2.0 animations + storyboard renderer, diagnostic `wire`/`section`/`scale` views, `doctor`, and `stdlib`):
 
-| Workload / Artifact | Measured Value | Notes |
-| --- | ---: | --- |
-| `wasm/sculta.wasm` | 1,655,101 B (1.58 MiB) | Without `wasm-opt` (CI runs `wasm-opt -Oz`) |
-| `target/release/sculta.exe` | 3,490,304 B | Windows x86_64 GNU + `rust-lld` |
-| `target/release/sculta-mcp.exe` | 3,497,984 B | Windows x86_64 GNU + `rust-lld` |
-| MCP `tools/list` (`cl100k_base`) | 1,025 tokens (3,215 chars) | Exact schema match between Native & WASM |
-| CSG `mill_slots_bores` (1,688 F) | 13.7 ms | `WT=ok NM=0 B=0` |
-| CSG `seq24_bosses_union` (3,140 F) | 17.9 ms | `WT=ok NM=0 B=0` |
-| CSG `plate20_batch` (2,736 F) | 21.2 ms | `WT=ok NM=0 B=0` |
-| CSG `seq30_holes` (4,192 F) | 36.7 ms | `WT=ok NM=0 B=0` |
-| CSG `chain40_holes` (5,578 F) | 44.1 ms | `WT=ok NM=0 B=0` |
-| CSG `bracket_agent` (3,266 F) | 53.7 ms | `WT=ok NM=0 B=0` |
-| CSG `flange72_batch` (10,150 F) | 77.0 ms | `WT=ok NM=0 B=0` |
-| CSG `plate100_batch` (13,330 F) | 96.5 ms | `WT=ok NM=0 B=0` |
+| Workload / Artifact | Pre-Iter-1 Baseline | Post-Iter-4 Current | Notes |
+| --- | ---: | ---: | --- |
+| `wasm/sculta.wasm` | 1,655,101 B (1,616.3 KiB) | 1,807,085 B (1,764.7 KiB) | Without `wasm-opt` (CI runs `wasm-opt -Oz`); npm tarball = **797.5 kB** (37 files, 0 deps) |
+| `target/release/sculta.exe` | 3,490,304 B | 3,871,232 B | Windows x86_64 GNU + `rust-lld` |
+| `target/release/sculta-mcp.exe` | 3,497,984 B | 3,815,936 B | Windows x86_64 GNU + `rust-lld` |
+| MCP `tools/list` (`cl100k_base`) | 1,025 tokens (3,215 chars) | 1,094 tokens (3,398 chars) | 4 tools only (+69 tokens total); exact Native = WASM JSON parity (`SPEC_PIPE` = 667 tokens) |
+| `doctor --json` self-check | — | 3.37 ms (native) / 38.96 ms (WASM) | Core checks only (before Blender probe): CSG + `assert` + `anim` + `anim_clear` + glTF 2.0 + 4 PNG views |
+| End-to-end CSG flange + `assert` + `.glb` | — | 11.0 ms median (min 8.5 ms) | Cold native process (`bench/verify_formion.py`, 5 runs) |
+| End-to-end animated assembly + `anim_clear(20)` + `.glb` | — | 15.9 ms median (min 13.8 ms) | Cold native process (`bench/verify_formion.py`, 5 runs) |
+| End-to-end 4-frame storyboard `.png` (512px) | — | 17.9 ms median (min 16.5 ms) | Pure-Rust CPU rasterizer, zero GPU |
+| End-to-end `section` cutaway `.png` (512px) | — | 11.5 ms median (min 11.1 ms) | Pure-Rust CPU rasterizer, zero GPU |
+| CSG `mill_slots_bores` (1,688 F) | 13.7 ms | 14.2 ms | `WT=ok NM=0 B=0` |
+| CSG `seq24_bosses_union` (3,140 F) | 17.9 ms | 18.8 ms | `WT=ok NM=0 B=0` |
+| CSG `plate20_batch` (2,736 F) | 21.2 ms | 21.7 ms | `WT=ok NM=0 B=0` |
+| CSG `seq30_holes` (4,192 F) | 36.7 ms | 36.8 ms | `WT=ok NM=0 B=0` |
+| CSG `chain40_holes` (5,578 F) | 44.1 ms | 46.5 ms | `WT=ok NM=0 B=0` |
+| CSG `bracket_agent` (3,266 F) | 53.7 ms | 53.5 ms | `WT=ok NM=0 B=0` |
+| CSG `flange72_batch` (10,150 F) | 77.0 ms | 78.0 ms | `WT=ok NM=0 B=0` |
+| CSG `plate100_batch` (13,330 F) | 96.5 ms | 99.5 ms | `WT=ok NM=0 B=0` |
+| Curved-tool fuzz soak (11,000 ops) | — | 1,224.3 ms (0.111 ms/op) | 0 panics, 0 NaNs; 98.3% WT mutating; 100% WT under strict rollback |
+| Extreme-argument chains (`SCULTA_FUZZ_CHAINS=500`) | — | 500 chains (slowest 0.56 s) | 0 panics, 0 NaNs |
+| Animated clip + glTF 2.0 + clearance fuzz (100 clips) | — | 0.04 s | 0 panics, deterministic byte-identical `.glb` replay |

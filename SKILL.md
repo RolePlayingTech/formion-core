@@ -25,24 +25,25 @@ Connect `sculta-mcp` (native binary) or `npx -y -p formion-core formion-mcp` (ze
   }
 }
 ```
-Exposed tools (4 tools, 900 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
-- `eval` — Run transactional `Sculta-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
-- `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "deform"|"curves"|"uv"|"normals"|"remesh"|"scene"`).
+Exposed tools (4 tools, ~1,094 `cl100k_base` tokens / 3,398 chars total, exact Native = WASM parity; optional `--log <path>` JSONL session journal):
+- `eval` — Run transactional `Sculta-Pipe` code (`strict: true` auto-rolls back any non-manifold result or failing `assert`) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags, `anims`; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
+- `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "deform"|"curves"|"uv"|"normals"|"remesh"|"scene"|"assert"|"anim"|"stdlib"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
-- `export` — Export to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (~2.8 ms studio render), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
+- `export` — Export to `.glb` (with glTF 2.0 `animations`), `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (studio, diagnostic `wire|section[:x|y|z]|scale`, or storyboard `anim[:clip[:cam]]|anim@<t>`), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view`.
 
 ### Option B — CLI (single-shot Unix pipes)
 Use either the compiled native binary (`sculta`) or the cross-platform npm CLI (`npx -y formion-core`):
 ```bash
-sculta spec                                       # Print ~485-token core language reference
-sculta spec --topic deform                        # Load advanced topic: deform | curves | uv | normals | remesh | scene
+sculta spec                                       # Print compact core language reference
+sculta spec --topic anim                          # Load advanced topic: deform | curves | uv | normals | remesh | scene | assert | anim | stdlib
 sculta spec --gbnf                                # Print GBNF grammar for constrained decoding
-sculta lint --json script.sculta                   # Deterministic Layer A lint + contact graph
+sculta lint --json script.sculta                  # Deterministic Layer A lint + contact graph
+sculta doctor --json                              # Offline end-to-end CSG/assert/anim/glTF/PNG self-check
 
 # Multi-part export/render: ALWAYS pass --scene to include ALL named parts!
 # (Omitting --scene exports ONLY the last-modified part.)
-# --out: .glb, .blend, .obj, .3mf, .stl, or .step
-# --render: --view quad|front|back|right|left|top|iso
+# --out: .glb, .blend, .obj, .3mf, .stl, or .step (optional --time <sec> [--clip <name>] for static posed export)
+# --render: --view quad|front|back|right|left|top|iso|wire|section[:x|y|z]|scale|anim[:clip[:cam]]|anim@<t>
 sculta eval --strict --critique --scene \
   --out scene.glb \
   --render preview.png \
@@ -121,6 +122,9 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
   - `uv` / `normals`: `smooth(angle=35)`, `flat()`, `unwrap()`, `vcolor(...)`, `decimate(ratio=)`
   - `remesh`: `remesh(voxel_size=)`, `bisect(normal=, offset=)`
   - `scene`: multi-part `--scene` / `scene: true` exports across `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`
+  - `assert`: transactional `assert` contracts, `grounded`, `connected`, `intersects`, `section_loops`, `section_area`, `volume`, `swing_clear`, `slide_clear`
+  - `anim`: procedural rigid/hierarchical animation (`anim(...)`, `anim_clear(...)`), glTF 2.0 `"animations"` export, storyboard views (`view="anim[:clip[:cam]]"` / `"anim@<t>"`), and CLI `--time`/`--clip`
+  - `stdlib`: verified watertight industrial-design recipes (`standoff`, `counterbore`, `gusset_rib`, `snap_lip`, `knuckle_hinge`, `flanged_collar`, `dovetail_rail`)
 
 ---
 

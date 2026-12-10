@@ -514,7 +514,8 @@ impl Scene {
             return Ok(());
         }
         let mesh = self.merged_mesh(part_opt)?;
-        crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
+        crate::render::render_view_png_with_unit(&mesh, path, size, view, self.unit)
+            .map_err(SceneError::OpFailed)
     }
 
     /// Render a 2x2 studio quad preview PNG of ALL named parts in the scene combined.
@@ -523,17 +524,18 @@ impl Scene {
         crate::render::render_quad_png(&mesh, path, size).map_err(SceneError::OpFailed)
     }
 
-    /// Render a named view (`quad|front|back|right|left|top|iso|anim...`) of ALL named parts in the scene combined.
+    /// Render a named view (`quad|front|back|right|left|top|iso|wire|section|scale|anim...`) of ALL named parts in the scene combined.
     pub fn render_preview_scene_view(&self, path: &Path, size: usize, view: &str) -> Result<(), SceneError> {
         if let Some(bytes) = self.try_render_anim_view_bytes(size, view)? {
             std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
             return Ok(());
         }
         let mesh = self.merged_scene_mesh()?;
-        crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
+        crate::render::render_view_png_with_unit(&mesh, path, size, view, self.unit)
+            .map_err(SceneError::OpFailed)
     }
 
-    /// Render a named view (`quad|front|back|right|left|top|iso|anim...`) of a single part (or last modified part) to PNG bytes.
+    /// Render a named view (`quad|front|back|right|left|top|iso|wire|section|scale|anim...`) of a single part (or last modified part) to PNG bytes.
     pub fn render_preview_view_bytes(
         &self,
         part_opt: Option<&str>,
@@ -544,7 +546,8 @@ impl Scene {
             return Ok(bytes);
         }
         let mesh = self.merged_mesh(part_opt)?;
-        crate::render::render_view_png_bytes(&mesh, size, view).map_err(SceneError::OpFailed)
+        crate::render::render_view_png_bytes_with_unit(&mesh, size, view, self.unit)
+            .map_err(SceneError::OpFailed)
     }
 
     /// Render a 2x2 studio quad preview PNG of ALL named parts in the scene directly to in-memory bytes.
@@ -553,13 +556,14 @@ impl Scene {
         crate::render::render_quad_png_bytes(&mesh, size).map_err(SceneError::OpFailed)
     }
 
-    /// Render a named view (`quad|front|back|right|left|top|iso|anim...`) of ALL named parts in the scene to PNG bytes.
+    /// Render a named view (`quad|front|back|right|left|top|iso|wire|section|scale|anim...`) of ALL named parts in the scene to PNG bytes.
     pub fn render_preview_scene_view_bytes(&self, size: usize, view: &str) -> Result<Vec<u8>, SceneError> {
         if let Some(bytes) = self.try_render_anim_view_bytes(size, view)? {
             return Ok(bytes);
         }
         let mesh = self.merged_scene_mesh()?;
-        crate::render::render_view_png_bytes(&mesh, size, view).map_err(SceneError::OpFailed)
+        crate::render::render_view_png_bytes_with_unit(&mesh, size, view, self.unit)
+            .map_err(SceneError::OpFailed)
     }
 
     /// If `view` starts with `anim` (`anim`, `anim@0.5`, `anim:open`, `anim:open:front`, `anim:open@0.5`),
@@ -607,7 +611,7 @@ impl Scene {
 
         if let Some(t) = time_opt {
             let mesh = self.merged_scene_mesh_at(clip_name, t)?;
-            let png = crate::render::render_view_png_bytes(&mesh, size, cam_name)
+            let png = crate::render::render_view_png_bytes_with_unit(&mesh, size, cam_name, self.unit)
                 .map_err(SceneError::OpFailed)?;
             Ok(Some(png))
         } else {

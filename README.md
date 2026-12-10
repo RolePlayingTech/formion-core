@@ -1,16 +1,17 @@
 # Formion Core (`formion-core`)
 
-Lightweight pure-Rust headless 3D polyhedral modeling engine built for AI agents — native CLI, universal WebAssembly library & CLI, minimal-schema MCP server, and opt-in HTTP, 3D printing, and CAD addons.
+Lightweight pure-Rust headless 3D polyhedral modeling and procedural animation engine built for AI agents — native CLI, universal WebAssembly library & CLI, minimal-schema MCP server, and opt-in HTTP, 3D printing, and CAD addons.
 
 ![Formion Core hero showcase](assets/readme_hero.png)
 
 ## Highlights
 
-- **Pure-Rust `f64` polyhedral kernel (`sculta-core`)**: watertight-by-default CSG booleans (BVH-localized), semantic face/edge selectors, bevel, shell, subdivide, loft, sweep, revolve, gear, thread, `text3d`, deformers, LSCM UV unwrap, QEM decimation, Surface Nets remesh, vertex colors (`COLOR_0`), and pure-Rust PNG/SVG rendering with zero GPU required.
-- **Declarative modeling language (`sculta-lang`)**: `Sculta-Pipe` (`name = prim(...) | op(...)`), compact `Sculta-DSL`, persistent scalars, `def` macros, list comprehensions, and formal GBNF grammar ([grammar/sculta_pipe.gbnf](grammar/sculta_pipe.gbnf)) for constrained decoding.
-- **Transactional strict mode**: copy-on-write `Arc<PolyMesh>` snapshots auto-roll back any script error or manifold violation (`WT=ok NM=0 B=0`).
-- **Multi-format export & import**: `.glb` (PBR + UVs + `COLOR_0`), analytic B-Rep `.step`/`.stp`, `.3mf`, `.stl`, `.obj`, `.svg` engineering blueprints, `.png` studio previews, and `.blend` (via optional local Blender CLI bridge).
-- **Zero-dependency universal npm/WASM package**: runs in Node.js (`>=18`), Bun, Deno, Cloudflare Workers (`workerd`), Vercel/Netlify Edge, Fastly Compute, and browsers.
+- **Pure-Rust `f64` polyhedral kernel (`sculta-core`)**: watertight-by-default CSG booleans (BVH-localized), semantic face/edge selectors, bevel, shell, subdivide, loft, sweep, revolve, gear, thread, `text3d`, deformers, LSCM UV unwrap, QEM decimation, Surface Nets remesh, vertex colors (`COLOR_0`), and pure-Rust studio/diagnostic/storyboard PNG & SVG rendering with zero GPU required.
+- **Deterministic procedural rigid & kinematic animation (`sculta-core::anim`)**: named multi-track keyframe clips (`Translation`, `Rotation`, `Scale`), `Linear`/`Step`/`Smooth` interpolation, automatic multi-turn quaternion substepping with SLERP, hierarchical `group(...)` propagation, `anim_clear(...)` collision verification, standard core glTF 2.0 `"animations"` export (zero extensions), and multi-frame `view="anim"` storyboards.
+- **Declarative modeling & spatial contracts (`sculta-lang`)**: `Sculta-Pipe` (`name = prim(...) | op(...)`), compact `Sculta-DSL`, persistent scalars, `def` macros, list comprehensions, transactional `assert` contracts (`clearance`, `grounded`, `connected`, `intersects`, `swing_clear`, `slide_clear`, `anim_clear`), lazy topic specs (`assert`, `anim`, `stdlib`, ...), and formal GBNF grammar ([grammar/sculta_pipe.gbnf](grammar/sculta_pipe.gbnf)).
+- **Transactional strict mode & confinement**: copy-on-write `Arc<PolyMesh>` snapshots auto-roll back any script error, assertion failure, or manifold violation (`WT=ok NM=0 B=0`); opt-in fail-closed `--root` symlink/junction confinement and bounded asset/frame guards.
+- **Multi-format export & import**: `.glb` (PBR + UVs + `COLOR_0` + glTF 2.0 `animations`), analytic B-Rep `.step`/`.stp`, `.3mf`, `.stl`, `.obj`, `.svg` engineering blueprints, `.png` previews (`quad|iso|wire|section|scale|anim`), and `.blend` (via optional local Blender CLI bridge).
+- **Zero-dependency universal npm/WASM package**: runs in Node.js (`>=18`), Bun, Deno, Cloudflare Workers (`workerd`), Vercel/Netlify Edge, Fastly Compute, and browsers, with offline `doctor` self-check and full Native = WASM parity.
 
 ## Quickstart
 
@@ -91,9 +92,9 @@ npm test
 
 | Tier | Crate | Role |
 | --- | --- | --- |
-| **Default core** | `crates/sculta-core` | Pure-Rust `f64` polyhedral kernel, BVH booleans, invariants, renderer, exporters/importers |
-| **Default core** | `crates/sculta-lang` | `Sculta-Pipe` & `Sculta-DSL` parsers, transactional evaluator, specs, GBNF grammar |
-| **Default core** | `crates/sculta-cli` | Native `sculta` CLI (`eval`, `lint`, `render`, `draw`, `inspect`, `spec`) |
+| **Default core** | `crates/sculta-core` | Pure-Rust `f64` polyhedral kernel, BVH booleans, invariants, procedural animation, renderer, exporters/importers |
+| **Default core** | `crates/sculta-lang` | `Sculta-Pipe` & `Sculta-DSL` parsers, transactional evaluator, spatial assertions, specs, GBNF grammar |
+| **Default core** | `crates/sculta-cli` | Native `sculta` CLI (`eval`, `lint`, `render`, `draw`, `inspect`, `spec`, `doctor`) |
 | **Default core** | `crates/sculta-mcp` | Native stdio JSON-RPC 2.0 MCP server (`eval`, `inspect`, `tx`, `export`) |
 | **Opt-in** | `crates/sculta-wasm` | `wasm32-unknown-unknown` C-ABI module bundled into `wasm/sculta.wasm` |
 | **Opt-in** | `crates/sculta-server` | Multi-threaded HTTP/1.1 microservice (`/health`, `/spec`, `/v1/eval`, `/v1/process`) |
@@ -103,9 +104,12 @@ npm test
 ## Documentation & Agent Entry Points
 
 - [docs/README.md](docs/README.md) — Documentation hub (tutorials, how-to guides, references, architecture, benchmarks)
+- [docs/development-harness.md](docs/development-harness.md) — Engineering budgets, fuzzing soaks, independent verifier, and measured benchmarks
 - [docs/agent-setup.md](docs/agent-setup.md) — Interactive agent setup runbook
-- [SKILL.md](SKILL.md) — Drop-in Agent Skill with 5 verified recipes
+- [SKILL.md](SKILL.md) — Drop-in Agent Skill with verified recipes
 - [AGENTS.md](AGENTS.md) — Compact agent workflow rules and CLI/MCP invocation guide
+- [CLAUDE.md](CLAUDE.md) — Engineering principles and non-negotiable invariants
+- [PROVENANCE.md](PROVENANCE.md) — GPL-3.0-or-later provenance and summary of independent Formion Core development
 - [llms.txt](llms.txt) — Machine-readable cheat sheet and repository index
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Architectural budgets, dev commands, and PR guidelines
 - [ROADMAP.md](ROADMAP.md) — Current capabilities, milestones, and companion boundaries

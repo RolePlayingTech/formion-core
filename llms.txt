@@ -1,19 +1,23 @@
 # Formion Core (`formion-core` / Sculta Engine)
 
-> A lightweight pure-Rust headless 3D polyhedral modeling engine built for AI agents — Unix CLI, universal WASM library (`formion-core`), and minimal-schema MCP server. Single static binary, zero GPU required, strict watertight solid verification, ~16.9 ms cold-start eval + export.
+> A lightweight pure-Rust headless 3D polyhedral modeling and procedural animation engine built for AI agents — Unix CLI, universal WASM library (`formion-core`), and minimal-schema MCP server. Single static binary, zero GPU required, strict watertight solid verification, deterministic glTF 2.0 animations, ~9–18 ms cold-start eval + export.
 
 ## Repository Map
 
+- [PROVENANCE.md](PROVENANCE.md): GPL-3.0-or-later provenance and summary of independent Formion Core development
+- [docs/development-harness.md](docs/development-harness.md): Engineering budgets, fuzzing soaks, independent verifier, and real benchmarks
+- [bench/verify_formion.py](bench/verify_formion.py): Independent pure-Python + NumPy verifier (half-edge manifoldness, Euler, tetrahedral volume, glTF 2.0 animation schema, Native=WASM parity, benchmarks)
 - [Cross-engine goal planner](https://github.com/roleplayingtech/formion-core/blob/main/examples/goal-planner/README.md): Request named products from one engine or combine compatible producers in any dependency order.
 - [SKILL.md](SKILL.md): Ready-to-use Agent Skill (`name: sculta`) with token-efficient workflow, full syntax cheat sheet, verified recipes, and troubleshooting
 - [docs/agent-setup.md](docs/agent-setup.md): Step-by-step agent-driven setup runbook (interactive install, MCP wiring, skill install, and verified smoke test)
-- [README.md](README.md): Overview, quickstart, npm/CLI/MCP usage, and full 12-model / 9-lab benchmarks
+- [README.md](README.md): Overview, quickstart, npm/CLI/MCP usage, and workspace architecture
 - [AGENTS.md](AGENTS.md): Step-by-step integration guide for AI agents (MCP, CLI, constrained decoding, feedback loop)
+- [CLAUDE.md](CLAUDE.md): Core engineering invariants and non-negotiable architectural rules
 - [grammar/sculta_pipe.gbnf](grammar/sculta_pipe.gbnf): Formal GBNF grammar for zero-syntax-error constrained decoding (llama.cpp, vLLM, XGrammar)
-- [crates/sculta-core](crates/sculta-core): Pure-Rust double-precision polyhedral mesh kernel, BVH booleans, bevel, shell, subsurf, gear, loft, thread, sweep, text3d, spatial queries, pure-Rust PNG/SVG renderer, GLB/analytic B-Rep STEP/3MF/STL/OBJ exporters
-- [crates/sculta-lang](crates/sculta-lang): `Sculta-Pipe` declarative modeling language evaluator
-- [crates/sculta-cli](crates/sculta-cli): `sculta` CLI (`eval`, `render`, `draw`, `spec`)
-- [crates/sculta-mcp](crates/sculta-mcp): `sculta-mcp` stdio JSON-RPC 2.0 MCP server (4 tools, 721 o200k tokens)
+- [crates/sculta-core](crates/sculta-core): Pure-Rust double-precision polyhedral mesh kernel, BVH booleans, bevel, shell, subsurf, gear, loft, thread, sweep, text3d, spatial queries & kinematic clearance sweeps, procedural rigid/hierarchical animation (`anim.rs`), pure-Rust studio/diagnostic/storyboard PNG & SVG renderer, GLB (with glTF 2.0 animations)/analytic B-Rep STEP/3MF/STL/OBJ exporters
+- [crates/sculta-lang](crates/sculta-lang): `Sculta-Pipe` declarative modeling, spatial assertions (`assert`), and animation language evaluator
+- [crates/sculta-cli](crates/sculta-cli): `sculta` CLI (`eval`, `lint`, `render`, `draw`, `inspect`, `spec`, `doctor`, `--time`/`--clip`)
+- [crates/sculta-mcp](crates/sculta-mcp): `sculta-mcp` stdio JSON-RPC 2.0 MCP server (4 tools, Native = WASM parity, opt-in `--root` confinement)
 - [crates/sculta-server](crates/sculta-server): Zero-dependency multi-threaded HTTP/1.1 headless microservice (`/health`, `/spec`, `/v1/eval`, `/v1/process`) + `Dockerfile`
 - [crates/sculta-wasm](crates/sculta-wasm): Zero-dependency WebAssembly core (`wasm/sculta.wasm`, powers `formion-core` on npm)
 - [crates/sculta-print](crates/sculta-print): Opt-in 3D printing DFM audit, printer profiles, auto-orientation, heatmaps, and slicer-ready `.3mf`/`.step` export
@@ -68,10 +72,14 @@ cargo build --release
   - Modeling: `bevel(edges, w, segs=1)` (`vertical|top_rim|bottom_rim|outer_rim|sharp|all`), `shell(t, open_top=true)`, `extrude(faces, d)`, `inset(faces, amt, depth=0)` (`top|bottom|sides|all`), `subsurf(levels=1, crease=false)`, `mirror(x|y|z)`, `pattern_linear(n, step)` / `array(n, step)`, `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)`, `decimate(ratio=0.5, faces=)`, `remesh(voxel_size=0.0)`
   - Placement: `move(x,y,z)`, `rot(rx,ry,rz)`, `scale(sx,sy,sz)`, `align(x|y|z, min|center|max, val)`, `on(base, gap=0)`, `align_z0(z)`
   - Materials: `mat(name, color=(r,g,b), metallic=0.1, roughness=0.5, faces=)`, `color(r,g,b)`
-- Spatial Queries & State (emitted in compact observation output):
+- Spatial Queries, Assertions, Animation & State (emitted in compact observation output):
   - `clearance(part_a, part_b)` — exact 3D minimum surface distance & collision check
   - `section(part, z)` — exact 2D cross-section loop count, area, perimeter, XY bounds
   - `features(part)` (alias `facts(part)`) — compile & cache compact CAD facts (planar mounting regions, cylindrical bores/bosses with axis/radius/center/height, XYZ symmetry, opposite-wall thickness); also available via MCP `inspect({ part })` and CLI `sculta inspect <file.(glb|obj|stl)>`
+  - Declarative contracts (`spec --topic assert`): `assert <expr>[, "msg"]`, comparisons `== != < <= > >=`, boolean `and or not`, `grounded(p)`, `connected(parts?)`, `intersects(a, b)`, `section_loops(p, z)`, `section_area(p, z)`, `volume(p)`, `swing_clear(part, obstacle, origin=, axis=, deg=, steps=)`, `slide_clear(part, obstacle, dir=, dist=, steps=)`
+  - Procedural animation (`spec --topic anim`): `anim("clip", target, move=|rot=|scale=[(t, (x,y,z)), ...], interp="linear|step|smooth")`, `anim_clear("clip", steps=16)`, exported directly to glTF 2.0 `"animations"` (`.glb`) and zero-GPU storyboards (`--view anim[:clip[:cam]]` / `anim@<t>`), or static posed meshes via `--time <t> [--clip <name>]`
+  - Industrial-design macro stdlib (`spec --topic stdlib`): `standoff`, `counterbore`, `gusset_rib`, `snap_lip`, `knuckle_hinge`, `flanged_collar`, `dovetail_rail`
+  - Diagnostic render views: `--view wire|section|section:x|section:y|section:z|scale` and offline self-check `sculta doctor [--json]`
   - `del("name")` — remove a named part from `scene.parts`
 
 ## Supported Runtimes & Deployment Targets
@@ -81,9 +89,9 @@ cargo build --release
 - **Agent VMs & Notebooks:** `boat.dev`, Modal, E2B, Daytona, Google Colab, Kaggle, Codespaces (`npx -y formion-core` or native binary).
 - **No-Network Sandboxes (ChatGPT VM / Custom GPTs, air-gapped containers):** Upload `sculta-sandbox-linux-x86_64.zip` from GitHub Releases (static `x86_64-unknown-linux-musl` `sculta` binary + `sandbox/sculta.py` + `SKILL.md`).
 
-## MCP Tools (`formion-mcp` / `sculta-mcp`, 721 o200k tokens total)
+## MCP Tools (`formion-mcp` / `sculta-mcp`, 4 tools, Native = WASM parity)
 
-1. `eval({ code, strict? })` — Run transactional Sculta-Pipe code (auto-rollback on error; scalar variables persist across calls); returns compact ~100-token diff (`V`, `F`, `WT`, `NM`, `B`, `g` genus, `vol`, `bbox`, `size`, tags, query results).
-2. `inspect({ part?, topic? })` — Return current scene summary without mutating state, compiled CAD facts for `part` (planes, bores/bosses, symmetry, wall thickness), or an on-demand domain spec (`deform|curves|uv|normals|remesh|scene`).
-3. `tx({ action: "checkpoint"|"rollback"|"undo"|"reset", tag? })` — Instant O(1) copy-on-write state control (snapshots both geometry and scalar variables).
-4. `export({ path, part?, scene?, size? })` — Export to `.glb` (PBR + UVs via `unwrap()`), `.step`, `.3mf`, `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a 4-view `.png` preview (`scene: true` exports/renders all named parts together for `.glb`, `.blend`, `.png`, and `.svg`).
+1. `eval({ code, strict?, out?, part?, scene?, size?, view? })` — Run transactional Sculta-Pipe code (auto-rollback on error, strict violation, or failing `assert`; scalar variables and animations persist across calls); returns compact ~100-token diff (`V`, `F`, `WT`, `NM`, `B`, `g` genus, `vol`, `bbox`, `size`, tags, `anims`, query results) and optional inline `.png` / file exports.
+2. `inspect({ part?, lint?, topic? })` — Return current scene summary without mutating state, compiled CAD facts for `part`, Layer A craftsmanship lint + contact graph (`lint: true`), or an on-demand domain spec (`deform|curves|uv|normals|remesh|scene|assert|anim|stdlib`).
+3. `tx({ action: "checkpoint"|"rollback"|"undo"|"reset", tag? })` — Instant O(1) copy-on-write state control (snapshots geometry, scalar variables, `Scene.unit`, and animation clips).
+4. `export({ path?, paths?, part?, scene?, size?, view? })` — Export to `.glb` (PBR + UVs + `COLOR_0` + glTF 2.0 `animations`), `.step`, `.3mf`, `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or `.png` preview (`view`: `quad|front|back|right|left|top|iso|wire|section[:x|y|z]|scale|anim[:clip[:cam]]|anim@<t>`).

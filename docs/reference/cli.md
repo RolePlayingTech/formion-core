@@ -15,6 +15,7 @@ Formion Core ships two command-line executables backed by the same `sculta-lang`
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
 | `inspect` | Yes | No | Inspect an existing `.glb`, `.obj`, or `.stl` mesh file and print invariants and extracted geometric features. |
 | `spec` | Yes | Yes | Print the compiled `Sculta-Pipe` or `Sculta-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
+| `doctor` | Yes | Yes | Offline self-check validating strict CSG, spatial `assert`, procedural `anim`, `anim_clear`, glTF 2.0 animation export, PNG rendering, and optional Blender bridge detection (`--json` supported). |
 | `mcp` | Separate binary (`sculta-mcp`) | Yes (`formion-core mcp` / `formion-mcp` / `sculta-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
 | `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`sculta 0.4.6`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
@@ -32,9 +33,11 @@ Formion Core ships two command-line executables backed by the same `sculta-lang`
 | `--pivot <origin\|center\|base>` | `origin` | Yes | Yes | Default glTF node origin for every part (`.glb`/`.blend`): geometry is written relative to the pivot and the node is translated to it, so world placement is unchanged. `base` is the bottom centre engines expect. A script `pivot(...)` statement or `part \| pivot(...)` overrides it. A scene that uses pivots is exported without mesh deduplication. |
 | `--smooth <deg>` | `35` | Yes | Yes | Auto-smooth angle for parts that never call `smooth()` / `flat()` (`0` = flat). A script `smooth(...)` / `flat()` statement overrides it. |
 | `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg`). Without `--scene`, only the last-modified part exports (a stderr `NOTE:` warns when `parts > 1`). |
-| `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge). |
+| `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb` with glTF 2.0 `animations`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge). |
+| `--time <sec>` | None | Yes | Yes | Evaluate an animation clip at timestamp `<sec>` and bake the posed assembly into static mesh/blueprint exports. |
+| `--clip <name>` | First clip | Yes | Yes | Select animation clip name for `--time` evaluation. |
 | `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. |
-| `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. |
+| `--view <view>` | `quad` | Yes | Yes | Camera/diagnostic/storyboard view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`, `wire`, `section`, `section:x\|y\|z`, `scale`, `anim`, `anim:<clip>[:<cam>]`, `anim@<t>`. |
 | `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). |
 | `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |
 | `[file\|-]` | stdin | Yes | Yes | Script file path; reads stdin when omitted or `-`. |
@@ -43,7 +46,7 @@ Formion Core ships two command-line executables backed by the same `sculta-lang`
 
 ### `render`
 
-- Native: `sculta render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
+- Native: `sculta render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view VIEW] [--size 512] --out preview.png [file|-]`
 - Native explicit camera: `sculta render --camera frame.json --out preview.png scene.sculta`.
   One file describes one frame, e.g.
   `{"eye":[3,-4,2],"target":[0,0,0],"up":[0,0,1],"width":800,"height":600,"ortho_height":4}`.
@@ -51,7 +54,7 @@ Formion Core ships two command-line executables backed by the same `sculta-lang`
   parameter: `ortho_height` in scene units or `fov_y_degrees` between 0 and 180.
   Each image dimension accepts 1 through 2048 pixels. The near plane is 0.0001 times
   the eye-to-target distance. These frames can be stored in a list for a camera path.
-- WASM: `formion-core render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
+- WASM: `formion-core render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view VIEW] [--size 512] --out preview.png [file|-]`
 
 ### `draw`
 
@@ -60,7 +63,11 @@ Formion Core ships two command-line executables backed by the same `sculta-lang`
 
 ### `spec`
 
-- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene>] [--gbnf]` (also accepts topic as a positional argument, e.g. `sculta spec deform`).
+- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene|assert|anim|stdlib>] [--gbnf]` (also accepts topic as a positional argument, e.g. `sculta spec anim`).
+
+### `doctor`
+
+- Both CLIs: `doctor [--json]` — runs an offline end-to-end self-check (strict CSG boolean, spatial `assert`, procedural `anim` + `anim_clear`, glTF 2.0 animation export, diagnostic/storyboard PNG rendering, and optional Blender binary probe) and exits `0` on pass.
 
 ## Exit codes
 
@@ -87,7 +94,9 @@ Formion Core ships two command-line executables backed by the same `sculta-lang`
 | `Sculta-Pipe` and `Sculta-DSL` evaluation | Yes | Yes | Identical `sculta-lang` and `sculta-core` code. |
 | In-script `units("mm")` declaration | Yes | Yes | Portable across every runtime surface. |
 | CLI `--unit` / `-u` flag | Yes | Yes | Sets initial unit before evaluating the script. |
-| CLI `--view` single-angle PNG flag | Yes | Yes | Both CLIs support `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. |
-| `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters and software rasterizer. |
+| CLI `--view` PNG views | Yes | Yes | Both CLIs support `quad`, `front`, `back`, `right`, `left`, `top`, `iso`, `wire`, `section[:x\|y\|z]`, `scale`, `anim[:clip[:cam]]`, `anim@<t>`. |
+| CLI `--time` / `--clip` pose export | Yes | Yes | Evaluates animation clip at timestamp `<sec>` into static mesh/blueprint exports. |
+| Offline `doctor [--json]` self-check | Yes | Yes | End-to-end CSG, assertion, animation, glTF 2.0, and PNG self-check. |
+| `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters (including glTF 2.0 `animations`) and software rasterizer. |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |
 | Built-in `mcp` subcommand | Separate binary (`sculta-mcp`) | Yes (`sculta mcp`) | Native builds separate `sculta` and `sculta-mcp` binaries. |

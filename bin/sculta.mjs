@@ -4,6 +4,7 @@
  * Supports: eval, render, draw, spec, mcp, version, --help
  */
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { extname } from "node:path";
@@ -14,15 +15,48 @@ const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
 ).version;
 
+function probeBlenderVersion() {
+  const envBin = process.env.BLENDER_BIN?.trim();
+  const candidates = envBin
+    ? [envBin]
+    : process.platform === "darwin"
+      ? ["blender", "/Applications/Blender.app/Contents/MacOS/Blender"]
+      : ["blender"];
+  for (const bin of candidates) {
+    const res = spawnSync(bin, ["--version"], {
+      encoding: "utf-8",
+      timeout: 3000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    if (!res.error && res.status === 0 && typeof res.stdout === "string") {
+      const firstLine = res.stdout.split(/\r?\n/, 1)[0]?.trim();
+      if (firstLine) return firstLine;
+    }
+  }
+  return null;
+}
+
+function isPng(bytes) {
+  return (
+    bytes instanceof Uint8Array &&
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  );
+}
+
 function printHelp() {
   process.stdout.write(
     `sculta ${VERSION} (WASM) — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\n` +
       `USAGE:\n` +
       `  sculta eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--critique] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  sculta lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
-      `  sculta render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
+      `  sculta render [--scene] [--size 512] [--view VIEW] --out preview.png [file|-]\n` +
       `  sculta draw [--scene] --out blueprint.svg [file|-]\n` +
-      `  sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|normals|remesh|scene|assert|anim] [--gbnf]\n` +
+      `  sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|normals|remesh|scene|assert|anim|stdlib] [--gbnf]\n` +
+      `  sculta doctor [--json]\n` +
       `  sculta mcp\n` +
       `  sculta version | --version | -V\n\n` +
       `KEY OPTIONS:\n` +
@@ -30,7 +64,7 @@ function printHelp() {
       `                        (default without --scene exports ONLY the last-modified part)\n` +
       `  --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n` +
       `  --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n` +
-      `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso|anim[:clip][@t] (default: quad)\n` +
+      `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso|wire|section|scale|anim[:clip][@t] (default: quad)\n` +
       `  --time SEC            Evaluate animated scene at timestamp SEC (for static export/render/draw)\n` +
       `  --clip NAME           Animation clip name to use with --time or --view anim\n` +
       `  --size PX             Preview PNG size in pixels (default: 512)\n` +
@@ -41,7 +75,7 @@ function printHelp() {
       `  --json                Emit machine-readable JSON observation to stdout\n\n` +
       `EXAMPLES:\n` +
       `  sculta eval --scene --out scene.glb --render preview.png scene.sculta\n` +
-      `  sculta spec --topic deform   # also: curves, uv, normals, remesh, scene, assert, anim\n\n` +
+      `  sculta spec --topic deform   # also: curves, uv, normals, remesh, scene, assert, anim, stdlib\n\n` +
       `EXIT CODES:\n` +
       `  0  Success\n` +
       `  1  Script, I/O, or export error\n` +
@@ -100,7 +134,7 @@ async function main() {
       if (a === "--dialect" || a === "-d") {
         dialect = requireVal(args, i++, a, "value (pipe|compact)");
       } else if (a === "--topic" || a === "-t") {
-        topic = requireVal(args, i++, a, "value (deform|curves|uv|normals|remesh|scene|assert|anim)");
+        topic = requireVal(args, i++, a, "value (deform|curves|uv|normals|remesh|scene|assert|anim|stdlib)");
       } else if (a === "--gbnf") {
         gbnf = true;
       } else if (a.startsWith("-")) {
@@ -118,6 +152,70 @@ async function main() {
     } catch (err) {
       usageErr(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  if (cmd === "doctor") {
+    let asJson = false;
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === "--json") asJson = true;
+      else if (args[i] === "-h" || args[i] === "--help") {
+        process.stdout.write("USAGE: sculta doctor [--json]\nRun an offline self-check of WASM CSG, assertions, animation, glTF 2.0, PNG rendering, and optional Blender bridge.\n");
+        return;
+      } else {
+        usageErr(`unknown flag '${args[i]}' for 'sculta doctor'`);
+      }
+    }
+    const t0 = performance.now();
+    const checks = {};
+    let ok = true;
+    const s = engine.createSession();
+    try {
+      const obs = s.eval(
+        [
+          'units("mm")',
+          'base = box(30, 20, 4, z0=0) | cut(cyl(3, 12, segs=24))',
+          'lid = box(30, 20, 3, z0=4) | pivot((0, -10, 4))',
+          'assert grounded(base) and connected(["base", "lid"])',
+          'anim("open", lid, rot=[(0, (0,0,0)), (1.0, (90,0,0))], interp="smooth")',
+          'assert anim_clear("open", steps=8) >= 0.0',
+        ].join("\n"),
+        { dialect: "pipe", strict: true }
+      );
+      checks.csg_and_assert = Boolean(obs.ok);
+      const glb = s.exportSceneBytes("glb");
+      let gltfAnimOk = false;
+      if (glb.length >= 24 && glb[0] === 0x67 && glb[1] === 0x6c && glb[2] === 0x54 && glb[3] === 0x46) {
+        const jlen = new DataView(glb.buffer, glb.byteOffset, glb.byteLength).getUint32(12, true);
+        if (20 + jlen <= glb.length) {
+          const gltf = JSON.parse(Buffer.from(glb.subarray(20, 20 + jlen)).toString("utf-8"));
+          gltfAnimOk = Array.isArray(gltf.animations) && gltf.animations.length === 1;
+        }
+      }
+      checks.gltf_animation = gltfAnimOk;
+      const pngAnim = s.exportViewPngBytes({ scene: true, size: 128, view: "anim" });
+      const pngWire = s.exportViewPngBytes({ scene: true, size: 128, view: "wire" });
+      const pngSection = s.exportViewPngBytes({ scene: true, size: 128, view: "section" });
+      const pngScale = s.exportViewPngBytes({ scene: true, size: 128, view: "scale" });
+      checks.png_render = isPng(pngAnim) && isPng(pngWire) && isPng(pngSection) && isPng(pngScale);
+      ok = checks.csg_and_assert && checks.gltf_animation && checks.png_render;
+    } catch (err) {
+      ok = false;
+      checks.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      s.free();
+    }
+    const elapsedMs = Number((performance.now() - t0).toFixed(2));
+    const blender = probeBlenderVersion() ?? "not_found";
+    const report = { ok, runtime: "wasm", version: VERSION, elapsed_ms: elapsedMs, checks, blender };
+    if (asJson) {
+      process.stdout.write(JSON.stringify(report) + "\n");
+    } else {
+      process.stdout.write(
+        `${ok ? "OK" : "ERR"} formion-core ${VERSION} (wasm) [${elapsedMs}ms] csg_assert=${checks.csg_and_assert} gltf_anim=${checks.gltf_animation} png=${checks.png_render} blender=${blender}\n`
+      );
+    }
+    if (!ok) process.exitCode = 1;
+    return;
   }
 
   if (cmd !== "eval" && cmd !== "lint" && cmd !== "render" && cmd !== "draw") {
@@ -166,7 +264,7 @@ async function main() {
       }
       renderSize = parsed;
     } else if (a === "--view") {
-      renderView = requireVal(args, i++, a, "value (quad|front|back|right|left|top|iso|anim[:clip][@t])");
+      renderView = requireVal(args, i++, a, "value (quad|front|back|right|left|top|iso|wire|section|scale|anim[:clip][@t])");
     } else if (a === "--time") {
       const raw = requireVal(args, i++, a, "seconds value");
       const parsed = Number(raw);

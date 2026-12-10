@@ -22,18 +22,20 @@ Instructions for AI coding agents using or contributing to **Formion Core** (`fo
 4. **Keep scenes clean.** Prefix helper/cutter meshes with `_` (e.g. `_hole = cyl(...)`) so they stay local and do not appear in multi-part exports. Remove obsolete parts with `del("name")`.
 5. **Always pass `--scene` (CLI) or `scene: true` (MCP) for multi-part assemblies.** Without it, only the last-modified part is exported/rendered. Never boolean-union separate scene parts solely to preview or export them together.
 6. **Use progressive topic specs on demand** instead of guessing advanced syntax:
-   - CLI: `formion-core spec --topic <deform|curves|uv|normals|remesh|scene>`
-   - MCP: `inspect({ "topic": "deform" | "curves" | "uv" | "normals" | "remesh" | "scene" })`
+   - CLI: `formion-core spec --topic <deform|curves|uv|normals|remesh|scene|assert|anim|stdlib>`
+   - MCP: `inspect({ "topic": "deform" | "curves" | "uv" | "normals" | "remesh" | "scene" | "assert" | "anim" | "stdlib" })`
    - Constrained decoding grammar: `formion-core spec --gbnf` (source: [grammar/sculta_pipe.gbnf](grammar/sculta_pipe.gbnf)).
+7. **Verify geometry, clearance, and motion programmatically before exporting.** Use `assert clearance(...)`, `assert connected(...)`, `assert grounded(...)`, `assert swing_clear(...)`, `assert slide_clear(...)`, and `assert anim_clear(...)` (loaded via `topic="assert"` / `topic="anim"`), inspect cutaways/scale with `view: "wire" | "section" | "scale"`, or preview animated assemblies with `view: "anim"` / `"anim:<clip>"` / `"anim@<t>"`.
+8. **Run offline self-diagnostics with `doctor`.** Both `sculta doctor --json` and `npx -y formion-core doctor --json` verify CSG, assertions, procedural animation, glTF 2.0 export, and PNG rendering in one call.
 
 ## 3. MCP Tools (4 tools)
 
 | Tool | Purpose |
 | --- | --- |
-| `eval` | Run transactional `Sculta-Pipe` (`strict: true` default), auto-lint, and optionally render/export via `out: [...]` (`.png` returned inline). |
-| `inspect` | Inspect scene invariants, drill into a single part (`part`), run full craftsmanship lint + contact graph (`lint: true`), or fetch a `topic` spec. |
+| `eval` | Run transactional `Sculta-Pipe` (`strict: true` default), auto-lint, and optionally render/export via `out: [...]` (`.png` returned inline; supports `view`: `quad\|front\|back\|right\|left\|top\|iso\|wire\|section\|scale\|anim[:clip[:cam]]\|anim@<t>`). |
+| `inspect` | Inspect scene invariants, drill into a single part (`part`), run full craftsmanship lint + contact graph (`lint: true`), or fetch a `topic` spec (`deform\|curves\|uv\|normals\|remesh\|scene\|assert\|anim\|stdlib`). |
 | `tx` | O(1) copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`. |
-| `export` | Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via local Blender bridge), or `.png` previews (`paths: [...]`, `scene: true`, `view`, `size`). |
+| `export` | Export `.glb` (with glTF 2.0 `animations`), `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via local Blender bridge), or `.png` studio/diagnostic/storyboard previews (`paths: [...]`, `scene: true`, `view`, `size`). |
 
 ## 4. Verification When Editing This Repository
 
@@ -48,9 +50,10 @@ npm pack --dry-run
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --release -p sculta-core -p sculta-lang -p sculta-cli -p sculta-mcp -p sculta-server -p sculta-print -p sculta-cad -p sculta-wasm
 
-# Hygiene & knowledge-base checks
+# Independent geometry/glTF/parity verifier, hygiene & knowledge-base checks
+python3 bench/verify_formion.py
 python3 scripts/check_local_paths.py
 python3 research/scripts/validate_kb.py
 ```
 
-See [SKILL.md](SKILL.md), [llms.txt](llms.txt), [docs/agent-setup.md](docs/agent-setup.md), [docs/reference/apis.md](docs/reference/apis.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for full details.
+See [SKILL.md](SKILL.md), [llms.txt](llms.txt), [PROVENANCE.md](PROVENANCE.md), [docs/development-harness.md](docs/development-harness.md), [docs/agent-setup.md](docs/agent-setup.md), [docs/reference/apis.md](docs/reference/apis.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for full details.

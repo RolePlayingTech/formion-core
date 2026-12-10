@@ -37,7 +37,7 @@ function buildToolsSchema(specPipe) {
           size: { type: "integer" },
           view: {
             type: "string",
-            description: "quad|front|back|right|left|top|iso|anim[:clip][@t]",
+            description: "quad|front|back|right|left|top|iso|wire|section|scale|anim[:clip][@t]",
           },
         },
         required: ["code"],
@@ -51,7 +51,7 @@ function buildToolsSchema(specPipe) {
         properties: {
           topic: {
             type: "string",
-            enum: ["deform", "curves", "uv", "normals", "remesh", "scene", "assert", "anim"],
+            enum: ["deform", "curves", "uv", "normals", "remesh", "scene", "assert", "anim", "stdlib"],
             description: "Spec topic.",
           },
           part: { type: "string" },
@@ -82,7 +82,7 @@ function buildToolsSchema(specPipe) {
           part: { type: "string" },
           scene: { type: "boolean", description: "All parts." },
           size: { type: "integer", description: "PNG px." },
-          view: { type: "string", description: "quad|front|back|right|left|top|iso|anim[:clip][@t]" },
+          view: { type: "string", description: "quad|front|back|right|left|top|iso|wire|section|scale|anim[:clip][@t]" },
         },
       },
     },

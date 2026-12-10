@@ -98,7 +98,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso|anim[:clip][@t]" }
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso|wire|section|scale|anim[:clip][@t]" }
                 },
                 "required": ["code"]
             }
@@ -111,7 +111,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "assert", "anim"],
+                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "assert", "anim", "stdlib"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -142,7 +142,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer", "description": "PNG px." },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso|anim[:clip][@t]" }
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso|wire|section|scale|anim[:clip][@t]" }
                 }
             }
         }
@@ -946,7 +946,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "assert", "anim"])
+            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "assert", "anim", "stdlib"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 

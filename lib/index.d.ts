@@ -21,7 +21,24 @@ export type WasmSource =
 export type ScultaDialect = "pipe" | "sculta-pipe" | "a" | "default" | "compact" | "dsl" | "sculta-dsl" | "b";
 export type ScultaUnit = "m" | "cm" | "mm" | "um" | "in" | "ft";
 export type ScultaExportFormat = "glb" | "step" | "stp" | "3mf" | "stl" | "obj" | "svg" | "png";
-export type ScultaView = "quad" | "front" | "back" | "right" | "left" | "top" | "iso";
+export type ScultaView =
+  | "quad"
+  | "front"
+  | "back"
+  | "right"
+  | "left"
+  | "top"
+  | "iso"
+  | "wire"
+  | "wireframe"
+  | "section"
+  | "section:x"
+  | "section:y"
+  | "section:z"
+  | "cutaway"
+  | "scale"
+  | "ruler"
+  | "anim";
 export type ScultaRenderView = ScultaView;
 
 export interface ScultaSyncStatus {
@@ -165,7 +182,7 @@ export interface ExportOptions extends EvalOptions {
   scene?: boolean;
   /** Render resolution in pixels for PNG exports (default `512`). */
   size?: number;
-  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`). */
+  /** Camera, diagnostic, or storyboard view for PNG renders (`quad|front|back|right|left|top|iso|wire|section[:x|y|z]|scale|anim[:clip[:cam]]|anim@<t>`, default `"quad"`). */
   view?: ScultaRenderView | string;
 }
 
@@ -206,9 +223,9 @@ export class ScultaSession {
   exportBytes(format: ScultaExportFormat, opts?: { part?: string; size?: number; view?: ScultaRenderView | string }): Uint8Array;
   /** Export all named scene parts as bytes (`.glb` default; also `.obj`, `.3mf`, `.stl`, `.step`, `.svg`, `.png`). */
   exportSceneBytes(format?: ScultaExportFormat): Uint8Array;
-  /** Render a studio PNG preview (`quad|front|back|right|left|top|iso`) of all named scene parts combined. */
+  /** Render a studio, diagnostic, or storyboard PNG preview of all named scene parts combined. */
   exportScenePngBytes(size?: number, view?: ScultaView | string): Uint8Array;
-  /** Render a named view (`quad|front|back|right|left|top|iso`) PNG for a part or the full scene. */
+  /** Render a named view (`quad|front|back|right|left|top|iso|wire|section[:x|y|z]|scale|anim[:clip[:cam]]|anim@<t>`) PNG for a part or the full scene. */
   exportViewPngBytes(opts?: {
     part?: string;
     size?: number;
@@ -237,7 +254,7 @@ export class ScultaEngine {
   constructor(instance: WebAssembly.Instance, onTrap?: (() => void) | null);
   /** Return the compact language reference or formal GBNF grammar. */
   spec(opts?: EngineSpecOptions): string;
-  /** Return an on-demand domain spec (`deform|curves|uv|normals|remesh|scene|assert|anim`). */
+  /** Return an on-demand domain spec (`deform|curves|uv|normals|remesh|scene|assert|anim|stdlib`). */
   specTopic(topic: string): string;
   /** Create a new stateful modeling session. */
   createSession(): ScultaSession;
@@ -259,5 +276,5 @@ export function renderPng(code: string, size?: number, opts?: ExportOptions): Pr
 export function drawSvg(code: string, opts?: ExportOptions): Promise<string>;
 /** Return the compact language reference or formal GBNF grammar. */
 export function getSpec(opts?: SpecOptions): Promise<string>;
-/** Return an on-demand domain spec (`deform|curves|uv|normals|remesh|scene|assert|anim`). */
+/** Return an on-demand domain spec (`deform|curves|uv|normals|remesh|scene|assert|anim|stdlib`). */
 export function getSpecTopic(topic: string, opts?: TopicOptions): Promise<string>;

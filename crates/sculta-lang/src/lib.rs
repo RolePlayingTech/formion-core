@@ -168,7 +168,7 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) assert(assert,grounded,connected,swing_clear,slide_clear) anim(anim,anim_clear)"#;
+Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) assert(assert,grounded,connected,swing_clear,slide_clear) anim(anim,anim_clear) stdlib(macros)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -264,7 +264,17 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Export animated glTF 2.0: `scene=true` (MCP) / `--scene` (CLI) writes core glTF 2.0 `\"animations\"` (zero extensions, Blender/Three.js/Godot/Unity ready).\n\
              - Headless visual storyboard PNG (zero GPU): render with `view=\"anim\"` (4-frame ISO filmstrip with shared swept camera), `view=\"anim:<clip>\"`, `view=\"anim:<clip>:front\"`, or single frame `view=\"anim@0.75\"` / `view=\"anim:<clip>@0.75\"`."
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, normals, remesh, scene, assert, anim)")),
+        "stdlib" => Ok(
+            "Sculta-Pipe // Watertight Industrial-Design Macro Library (copy-paste `def` recipes, default mm):\n\
+             - `def standoff(od=6, id=3.2, h=10, base_r=4.5, base_h=1.5) = cyl(od/2, h, z0=0) | add(cyl(base_r, base_h, z0=0)) | cut(cyl(id/2, h + 2, z0=-1))`\n\
+             - `def counterbore(d_thru=3.4, d_head=6.4, head_depth=3.2, h=10) = cyl(d_thru/2, h + 2, z0=-1) | add(cyl(d_head/2, head_depth + 1.5, z0=h - head_depth))`  (cutter: `plate | cut(counterbore())`)\n\
+             - `def gusset_rib(l=15, h=15, t=2.5) = extrude2d([(0,0), (l,0), (0,h)], -t/2, t/2) | rot(90, 0, 0)`\n\
+             - `def snap_lip(w=40, d=25, h=2, wall=1.5) = box(w, d, h, z0=0) | cut(box(w - 2*wall, d - 2*wall, h + 2, z0=-1))`\n\
+             - `def knuckle_hinge(r_out=4, r_pin=1.8, h=8, tab_l=10, tab_t=2.5) = cyl(r_out, h, z0=0) | add(box(tab_l, tab_t, h, at=(tab_l/2, 0, h/2))) | cut(cyl(r_pin, h + 2, z0=-1))`\n\
+             - `def flanged_collar(r_flange=14, h_flange=3, r_hub=8, h_total=12, r_bore=4) = cyl(r_flange, h_flange, z0=0) | add(cyl(r_hub, h_total, z0=0)) | cut(cyl(r_bore, h_total + 2, z0=-1))`\n\
+             - `def dovetail_rail(w_base=10, w_top=14, h=5, l=40) = extrude2d([(-w_base/2,0),(w_base/2,0),(w_top/2,h),(-w_top/2,h)], -l/2, l/2) | rot(90, 0, 0)`"
+        ),
+        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, normals, remesh, scene, assert, anim, stdlib)")),
     }
 }
 

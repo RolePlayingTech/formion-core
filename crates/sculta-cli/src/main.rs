@@ -40,10 +40,11 @@ fn print_help() {
          USAGE:\n\
            sculta eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--profile general|mechanical|print] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n\
            sculta lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]\n\
-           sculta render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n\
+           sculta render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view VIEW] --out preview.png [file|-]\n\
            sculta draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            sculta inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
-           sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|normals|remesh|scene|assert|anim] [--gbnf]\n\
+           sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|normals|remesh|scene|assert|anim|stdlib] [--gbnf]\n\
+           sculta doctor [--json]\n\
            sculta version | --version | -V\n\
            sculta --help\n\
          \n\
@@ -52,7 +53,7 @@ fn print_help() {
                                  (default without --scene exports ONLY the last-modified part)\n\
            --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n\
            --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
-           --view VIEW           Preview angle: quad|front|back|right|left|top|iso|anim[:clip][@t] (default: quad)\n\
+           --view VIEW           Preview angle: quad|front|back|right|left|top|iso|wire|section|scale|anim[:clip][@t] (default: quad)\n\
            --time SEC            Evaluate animated scene at timestamp SEC (for static export/render/draw)\n\
            --clip NAME           Animation clip name to use with --time (default: first clip)\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
@@ -70,7 +71,7 @@ fn print_help() {
          \n\
          EXAMPLES:\n\
            sculta eval --scene --out scene.glb --render preview.png scene.sculta\n\
-           sculta spec --topic deform     # also: curves, uv, normals, remesh, scene, assert, anim\n\
+           sculta spec --topic deform     # also: curves, uv, normals, remesh, scene, assert, anim, stdlib\n\
          \n\
          EXIT CODES:\n\
            0  Success\n\
@@ -90,6 +91,24 @@ fn main() {
     match args[0].as_str() {
         "version" | "--version" | "-V" => {
             write_stdout_line(&format!("sculta {VERSION}"));
+            return;
+        }
+        "doctor" => {
+            let mut as_json = false;
+            for arg in &args[1..] {
+                match arg.as_str() {
+                    "--json" => as_json = true,
+                    "-h" | "--help" => {
+                        write_stdout_line("USAGE: sculta doctor [--json]\nRun an offline <20 ms self-check of CSG, assertions, animation, glTF 2.0, PNG rendering, and optional Blender bridge.");
+                        return;
+                    }
+                    other => {
+                        eprintln!("ERR: unknown flag '{other}' for 'sculta doctor'");
+                        process::exit(2);
+                    }
+                }
+            }
+            run_doctor(as_json);
             return;
         }
         "spec" => {
@@ -112,7 +131,7 @@ fn main() {
                     }
                     "--topic" | "-t" => {
                         if i + 1 >= args.len() {
-                            eprintln!("ERR: --topic requires value (deform|curves|uv|normals|remesh|scene|assert|anim)");
+                            eprintln!("ERR: --topic requires value (deform|curves|uv|normals|remesh|scene|assert|anim|stdlib)");
                             process::exit(2);
                         }
                         topic = Some(args[i + 1].clone());
@@ -366,7 +385,7 @@ fn main() {
             "--view" => {
                 preset_option = true;
                 if i + 1 >= args.len() {
-                    eprintln!("ERR: --view requires value (quad|front|back|right|left|top|iso|anim[:clip][@t])");
+                    eprintln!("ERR: --view requires value (quad|front|back|right|left|top|iso|wire|section|scale|anim[:clip][@t])");
                     process::exit(2);
                 }
                 render_view = args[i + 1].clone();
@@ -698,6 +717,145 @@ fn main() {
             }
             process::exit(1);
         }
+    }
+}
+
+fn probe_blender_version() -> Option<String> {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Ok(env_bin) = std::env::var("BLENDER_BIN") {
+        let trimmed = env_bin.trim();
+        if !trimmed.is_empty() {
+            candidates.push(trimmed.to_string());
+        }
+    }
+    if candidates.is_empty() {
+        candidates.push("blender".to_string());
+        #[cfg(target_os = "macos")]
+        candidates.push("/Applications/Blender.app/Contents/MacOS/Blender".to_string());
+    }
+    let deadline_dur = std::time::Duration::from_secs(3);
+    for bin in candidates {
+        let Ok(mut child) = process::Command::new(&bin)
+            .arg("--version")
+            .stdin(process::Stdio::null())
+            .stdout(process::Stdio::piped())
+            .stderr(process::Stdio::null())
+            .spawn()
+        else {
+            continue;
+        };
+        let mut stdout = child.stdout.take();
+        let reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut out) = stdout {
+                let _ = out.take(4096).read_to_end(&mut buf);
+            }
+            buf
+        });
+        let start = std::time::Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) => {
+                    if start.elapsed() >= deadline_dur {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+        let buf = reader.join().unwrap_or_default();
+        if status.is_some_and(|st| st.success()) {
+            let line = String::from_utf8_lossy(&buf)
+                .lines()
+                .next()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if line.is_some() {
+                return line;
+            }
+        }
+    }
+    None
+}
+
+fn run_doctor(as_json: bool) {
+    let t0 = std::time::Instant::now();
+    let mut scene = Scene::new();
+    scene.strict_manifold = true;
+    let probe_script = r#"
+        units("mm")
+        base = box(30, 20, 4, z0=0) | cut(cyl(3, 12, segs=24))
+        lid = box(30, 20, 3, z0=4) | pivot((0, -10, 4))
+        assert grounded(base) and connected(["base", "lid"])
+        anim("open", lid, rot=[(0, (0,0,0)), (1.0, (90,0,0))], interp="smooth")
+        assert anim_clear("open", steps=8) >= 0.0
+    "#;
+    let csg_and_assert = eval_script_typed(&mut scene, Dialect::Pipe, probe_script)
+        .map(|obs| obs.ok)
+        .unwrap_or(false);
+    let gltf_animation = scene
+        .export_scene_glb_bytes(true)
+        .ok()
+        .and_then(|glb| {
+            if glb.len() < 24 || &glb[0..4] != b"glTF" {
+                return None;
+            }
+            let jlen = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
+            let end = 20usize.checked_add(jlen)?;
+            let slice = glb.get(20..end)?;
+            let json: serde_json::Value = serde_json::from_slice(slice).ok()?;
+            Some(json["animations"].as_array().is_some_and(|a| a.len() == 1))
+        })
+        .unwrap_or(false);
+    let png_render = scene
+        .render_preview_scene_view_bytes(128, "anim")
+        .is_ok_and(|b| b.starts_with(b"\x89PNG"))
+        && scene
+            .render_preview_scene_view_bytes(128, "wire")
+            .is_ok_and(|b| b.starts_with(b"\x89PNG"))
+        && scene
+            .render_preview_scene_view_bytes(128, "section")
+            .is_ok_and(|b| b.starts_with(b"\x89PNG"))
+        && scene
+            .render_preview_scene_view_bytes(128, "scale")
+            .is_ok_and(|b| b.starts_with(b"\x89PNG"));
+
+    let ok = csg_and_assert && gltf_animation && png_render;
+    let elapsed_ms = (t0.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+    let blender_version = probe_blender_version();
+    if as_json {
+        write_stdout_line(
+            &serde_json::json!({
+                "ok": ok,
+                "runtime": "native",
+                "version": VERSION,
+                "elapsed_ms": elapsed_ms,
+                "checks": {
+                    "csg_and_assert": csg_and_assert,
+                    "gltf_animation": gltf_animation,
+                    "png_render": png_render,
+                },
+                "blender": blender_version.as_deref().unwrap_or("not_found"),
+            })
+            .to_string(),
+        );
+    } else {
+        write_stdout_line(&format!(
+            "{} formion-core {VERSION} (native) [{elapsed_ms:.2}ms] csg_assert={csg_and_assert} gltf_anim={gltf_animation} png={png_render} blender={}",
+            if ok { "OK" } else { "ERR" },
+            blender_version.as_deref().unwrap_or("not_found"),
+        ));
+    }
+    if !ok {
+        process::exit(1);
     }
 }
 

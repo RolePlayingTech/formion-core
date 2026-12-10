@@ -999,8 +999,29 @@ section(flange, 0.0)
     assert.equal(gltf.animations[0].name, "open");
     assert.equal(gltf.animations[0].channels[0].target.path, "rotation");
     assert.ok(statSync(animPng).size > 1000);
+
+    // Iteration 4 parity: `stdlib` topic, diagnostic views (`wire`, `section`, `scale`), and offline `doctor --json`.
+    const stdlibTopic = await getSpecTopic("stdlib");
+    assert.ok(stdlibTopic.includes("def standoff") && stdlibTopic.includes("def dovetail_rail"), stdlibTopic);
+    for (const v of ["wire", "section", "section:x", "section:y", "scale"]) {
+      const pngBytes = await renderPng('units("mm")\nb = box(20, 14, 10, z0=0) | shell(2, open_top=false)', 128, {
+        scene: true,
+        view: v,
+        strict: true,
+      });
+      assert.equal(pngBytes[0], 0x89, `${v} PNG magic`);
+      assert.equal(pngBytes[1], 0x50, `${v} PNG magic`);
+    }
+    const cliBin = fileURLToPath(new URL("../bin/sculta.mjs", import.meta.url));
+    const docRun = spawnSync(process.execPath, [cliBin, "doctor", "--json"], { encoding: "utf-8" });
+    assert.equal(docRun.status, 0, docRun.stderr);
+    const docJson = JSON.parse(docRun.stdout.trim());
+    assert.equal(docJson.ok, true, docRun.stdout);
+    assert.equal(docJson.runtime, "wasm", docRun.stdout);
+    assert.equal(typeof docJson.blender, "string", docRun.stdout);
+    assert.deepEqual(Object.keys(docJson.checks).sort(), ["csg_and_assert", "gltf_animation", "png_render"]);
   }
-  console.log("PASS 6/6: MCP --root confinement (fail-closed args, frame limit, writes, symlinks, load(), parity, assertions, animation)");
+  console.log("PASS 6/6: MCP --root confinement (fail-closed args, frame limit, writes, symlinks, load(), parity, assertions, animation, doctor)");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

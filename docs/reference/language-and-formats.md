@@ -94,6 +94,9 @@ Query via `sculta spec --topic <name>`, `npx formion-core spec --topic <name>`, 
 | `uv` | `uv`, `normals` | `smooth(angle=35, weighted=true)`, `flat()`, `unwrap(angle=45, margin=0.01)`, `decimate(ratio=0.5, faces=)` |
 | `remesh` | `remesh` | `remesh(voxel_size=0.0)` (`0` = auto `diag/28`), `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)`, `load("path.glb\|obj\|stl", yup=)` |
 | `scene` | `scene` | Multi-object scene graph export & rendering (`--scene` in CLI, `scene: true` in MCP `export` for `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, and `.svg`, `exportSceneBytes(format)` in JS/TS); `_`-prefixed locals and `del("name")`. |
+| `assert` | `assert` | Transactional `assert <expr>[, "msg"]`, comparisons `== != < <= > >=`, boolean `and or not`, `grounded`, `connected`, `intersects`, `section_loops`, `section_area`, `volume`, `swing_clear(part, obstacle, origin=, axis=, deg=, steps=)`, and `slide_clear(part, obstacle, dir=, dist=, steps=)`. |
+| `anim` | `anim` | Procedural rigid & hierarchical animation (`anim("clip", target, move=\|rot=\|scale=[(t, (x,y,z)), ...], interp="linear\|step\|smooth")`, `anim_clear("clip", steps=16)`), glTF 2.0 `"animations"` export, storyboard views (`view="anim[:clip[:cam]]"` / `"anim@<t>"`), and CLI `--time`/`--clip` pose export. |
+| `stdlib` | `stdlib` | Verified watertight industrial-design parametric `def` recipes (`standoff`, `counterbore`, `gusset_rib`, `snap_lip`, `knuckle_hinge`, `flanged_collar`, `dovetail_rail`). |
 
 ## Invariant metrics (`MeshInvariants`)
 
@@ -130,7 +133,7 @@ Import and export support are tracked separately below for core Formion Core (`s
 | Binary / ASCII STL | `.stl` | Yes (`load()`, `inspect`) | Yes (binary `.stl`) | Raw model units (format has no unit field) | Triangulated mesh; supports combined `--scene` / `scene: true`. |
 | STEP AP214 | `.step`, `.stp` | No in core (opt-in `sculta-cad` crate) | Yes (`--out`, `--scene`) | Declares model unit in header | Lifts analytic B-Rep surfaces (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`) with exact analytic edges on tagged primitives/booleans, and falls back to watertight planar facets (`PLANE` faces) on untagged, imported, or deformed meshes; supports multi-solid `--scene` / `scene: true`. |
 | 3D Manufacturing Format | `.3mf` | No | Yes (`--out`, `--scene`) | Declares `model/@unit` | Ready for modern 3D-printing slicers; supports multi-object `--scene` / `scene: true`. |
-| PNG preview | `.png` | No | Yes (`--render`, `sculta render`) | Scale-invariant framed view | Pure-Rust software rasterizer (4-view `quad` default; single views `front\|back\|right\|left\|top\|iso`); supports `--scene` / `scene: true`. |
+| PNG preview | `.png` | No | Yes (`--render`, `sculta render`) | Scale-invariant framed view (calibrated scale bar in `scale` view) | Pure-Rust software rasterizer (4-view `quad` default; single views `front\|back\|right\|left\|top\|iso`; diagnostic views `wire\|section[:x\|y\|z]\|scale`; animation storyboards `anim[:clip[:cam]]\|anim@<t>`); supports `--scene` / `scene: true`. |
 | SVG blueprint | `.svg` | No | Yes (`--draw`, `sculta draw`) | Dimensioned in model units | 3-view orthographic engineering drawing; supports `--scene` / `scene: true`. |
 | Blender scene | `.blend` | No | Yes (CLI & MCP via local Blender bridge) | Scaled to meters via `.glb` bridge | Export-only: invokes a local Blender executable (`BLENDER_BIN` or `blender` on `PATH`) to import Sculta's `.glb` and save `.blend`; Sculta does not read existing `.blend` files. |
 | Autodesk FBX | `.fbx` | No | No | — | Not supported directly; convert to or from `.glb` in Blender or your DCC tool. |
@@ -148,7 +151,8 @@ Import and export support are tracked separately below for core Formion Core (`s
 | UV coordinates (`TEXCOORD_0`) | Dropped | Generated fresh only after `unwrap()` | Imported UVs are not kept; run `\| unwrap(...)` to generate new LSCM UVs on export. |
 | Normals (`NORMAL`) & tangents (`TANGENT`) | Dropped | Recomputed on export | Export writes flat face normals by default, or angle-weighted smooth normals after `\| smooth(...)`; tangents are not written. |
 | Vertex colors (`COLOR_0`) | Yes | Yes (when present or baked via `vcolor()`) | Per-corner vertex colors (`Face::colors`) round-trip through glTF 2.0 `COLOR_0` (`UNSIGNED_SHORT` normalized `VEC4`); plain uncolored meshes omit `COLOR_0`. |
-| Skeletons, skin weights (`JOINTS_0`/`WEIGHTS_0`), morph targets, animations, cameras & lights | Dropped | Not exported | Handled downstream in Blender or dedicated companion tools. |
+| Node-level rigid & hierarchical animations (`animations`) | Dropped on import | Yes (when authored via `anim(...)`) | Exports standard core glTF 2.0 `"animations"` (`translation`, `rotation`, `scale`) with zero extensions, strict `f32` monotonic timestamps, and hemisphere-aligned unit quaternions. |
+| Skeletons, skin weights (`JOINTS_0`/`WEIGHTS_0`), morph targets, cameras & lights | Dropped | Not exported | Handled downstream in Blender or dedicated companion tools. |
 
 Import safety budgets (`crates/sculta-core/src/import.rs`): 32 MB max file size, 200,000 faces per import, 4,096 mesh instances, and 16,384 node visits.
 
@@ -157,4 +161,4 @@ Import safety budgets (`crates/sculta-core/src/import.rs`): 32 MB max file size,
 Sculta focuses on fast headless procedural solid/mesh modeling, strict-by-default manifold booleans, CAD/slicer exports, engineering blueprints, and lightweight studio previews:
 
 - **Use Sculta** to construct parametric geometry, run CSG booleans/bevels/shells, verify watertightness and clearances, and export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, or hand-off `.blend` files.
-- **Hand off to Blender or companion tools** for opening/editing existing `.blend` scenes, rigging and skinning, keyframe animation, organic sculpting, image texture painting / map baking, and final path-traced rendering. See [`ROADMAP.md`](../../ROADMAP.md) for the companion-app boundary and the [Goal Planner guide](../../examples/goal-planner/README.md) for multi-engine pipelines (`Hullyeah` for mesh conditioning/colliders, `BoneDry` for rigging/animation, `Jolteon` for lighting/rendering).
+- **Hand off to Blender or companion tools** for opening/editing existing `.blend` scenes, skeletal character rigging and vertex skinning, organic sculpting, image texture painting / map baking, and final path-traced rendering. See [`ROADMAP.md`](../../ROADMAP.md) for the companion-app boundary and the [Goal Planner guide](../../examples/goal-planner/README.md) for multi-engine pipelines (`Hullyeah` for mesh conditioning/colliders, `BoneDry` for rigging/animation, `Jolteon` for lighting/rendering).

@@ -1317,11 +1317,23 @@ pub fn render_quad_png_bytes(mesh: &PolyMesh, size: usize) -> Result<Vec<u8>, St
     render_views_to_png(mesh, size, &views, true)
 }
 
-/// Render a named view (`quad`, `front`, `back`, `right`, `left`, `top`, `iso`) directly to PNG bytes.
+/// Render a named view (`quad`, `front`, `back`, `right`, `left`, `top`, `iso`, `wire`, `section`, `scale`)
+/// directly to PNG bytes (using metre unit labels for `scale`).
 pub fn render_view_png_bytes(mesh: &PolyMesh, size: usize, view: &str) -> Result<Vec<u8>, String> {
+    render_view_png_bytes_with_unit(mesh, size, view, crate::units::Unit::Meter)
+}
+
+/// Like [`render_view_png_bytes`], formatting `scale` ruler labels in `unit`.
+pub fn render_view_png_bytes_with_unit(
+    mesh: &PolyMesh,
+    size: usize,
+    view: &str,
+    unit: crate::units::Unit,
+) -> Result<Vec<u8>, String> {
     let size = size.clamp(128, 2048);
     let vp = (0, 0, size as i32, size as i32);
-    match view.to_ascii_lowercase().as_str() {
+    let lower = view.trim().to_ascii_lowercase();
+    match lower.as_str() {
         "quad" | "all" => render_quad_png_bytes(mesh, size),
         "front" | "f" => render_views_to_png(
             mesh,
@@ -1359,15 +1371,220 @@ pub fn render_view_png_bytes(mesh: &PolyMesh, size: usize, view: &str) -> Result
             &[("ISO", OrthoCam::from_dir(Vec3::new(-1.0, 1.0, -0.78), Vec3::Z), vp)],
             false,
         ),
+        "wire" | "wireframe" => render_wireframe_iso_png_bytes(mesh, size),
+        "section" | "cutaway" | "section:z" | "section:x" | "section:y" => {
+            let axis = lower.strip_prefix("section:").unwrap_or("z");
+            render_section_cutaway_png_bytes(mesh, size, axis)
+        }
+        "scale" | "ruler" => render_scale_ruler_png_bytes(mesh, size, unit),
         other => Err(format!(
-            "unknown render view '{other}' (expected quad|front|back|right|left|top|iso)"
+            "unknown render view '{other}' (expected quad|front|back|right|left|top|iso|wire|section|scale|anim[:clip][@t])"
         )),
     }
 }
 
-/// Render a named view (`quad`, `front`, `back`, `right`, `left`, `top`, `iso`) to a PNG file.
+fn render_wireframe_iso_png_bytes(mesh: &PolyMesh, size: usize) -> Result<Vec<u8>, String> {
+    if mesh.faces.is_empty() || mesh.verts.is_empty() {
+        return Err("cannot render empty mesh".into());
+    }
+    if !mesh.verts.iter().all(|v| v.is_finite()) {
+        return Err("mesh contains non-finite vertex coordinates".into());
+    }
+    let cam = OrthoCam::from_dir(Vec3::new(-1.0, 1.0, -0.78), Vec3::Z);
+    let vp = (0, 0, size as i32, size as i32);
+    let prep = prepare_render_mesh(mesh, true);
+    let mut proj_verts: Vec<[f32; 3]> = vec![[0.0; 3]; mesh.verts.len()];
+    RENDER_POOL.with(|pool| {
+        let mut fb = pool.borrow_mut();
+        fb.reset(size, size);
+        rasterize_prepared_into_vp(
+            &mut fb,
+            mesh,
+            &prep,
+            &mut proj_verts,
+            "WIRE",
+            &cam,
+            vp,
+            None,
+            None,
+        )?;
+        Ok(encode_png_rgb(size as u32, size as u32, &fb.rgb))
+    })
+}
+
+fn render_section_cutaway_png_bytes(mesh: &PolyMesh, size: usize, axis: &str) -> Result<Vec<u8>, String> {
+    if mesh.faces.is_empty() || mesh.verts.is_empty() {
+        return Err("cannot render empty mesh".into());
+    }
+    if !mesh.verts.iter().all(|v| v.is_finite()) {
+        return Err("mesh contains non-finite vertex coordinates".into());
+    }
+    let bb = mesh.aabb();
+    let mid = bb.min * 0.5 + bb.max * 0.5;
+    // Camera sits in the (+X, -Y, +Z) octant looking along (-1, +1, -0.78).
+    // Choose `clear_inner` per axis so the sliced cap faces the camera (`cap_normal . cam.fwd < 0`):
+    // - clear_inner=false keeps `n.x <= offset`, cap faces `+n`
+    // - clear_inner=true  keeps `n.x >= offset`, cap faces `-n`
+    let (normal, offset, clear_inner, label) = match axis {
+        "x" => (Vec3::X, mid.x, false, "SECTION X"), // keep x <= mid.x, cap normal +X
+        "y" => (Vec3::Y, mid.y, true, "SECTION Y"),  // keep y >= mid.y, cap normal -Y
+        _ => (Vec3::Z, mid.z, false, "SECTION Z"),   // keep z <= mid.z, cap normal +Z
+    };
+    let cut = crate::remesh::bisect_mesh(mesh, normal, offset, clear_inner, 0)
+        .ok()
+        .filter(|m| !m.faces.is_empty() && !m.verts.is_empty());
+    let target = cut.as_ref().unwrap_or(mesh);
+    let cam = OrthoCam::from_dir(Vec3::new(-1.0, 1.0, -0.78), Vec3::Z);
+    let vp = (0, 0, size as i32, size as i32);
+    render_views_to_png(target, size, &[(label, cam, vp)], false)
+}
+
+fn format_scale_num(v: f64) -> String {
+    let a = v.abs();
+    if a == 0.0 || !v.is_finite() {
+        return "0".into();
+    }
+    if a < 1e-3 || a >= 1e5 {
+        return format!("{v:.1E}");
+    }
+    let raw = if a >= 100.0 {
+        format!("{v:.0}")
+    } else if a >= 10.0 {
+        format!("{v:.1}")
+    } else if a >= 1.0 {
+        format!("{v:.2}")
+    } else {
+        format!("{v:.4}")
+    };
+    if raw.contains('.') {
+        raw.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        raw
+    }
+}
+
+fn render_scale_ruler_png_bytes(
+    mesh: &PolyMesh,
+    size: usize,
+    unit: crate::units::Unit,
+) -> Result<Vec<u8>, String> {
+    if mesh.faces.is_empty() || mesh.verts.is_empty() {
+        return Err("cannot render empty mesh".into());
+    }
+    if !mesh.verts.iter().all(|v| v.is_finite()) {
+        return Err("mesh contains non-finite vertex coordinates".into());
+    }
+    let cam = OrthoCam::from_dir(Vec3::new(0.0, 1.0, 0.0), Vec3::Z);
+    let ruler_h = 34i32.min((size as i32) / 4);
+    let vp = (0, 0, size as i32, (size as i32 - ruler_h).max(64));
+    let (u_min, u_max, v_min, v_max, d_min, d_max) = project_view_bounds(&mesh.verts, &cam);
+    let u_delta = u_max - u_min;
+    let v_delta = v_max - v_min;
+    let d_delta = d_max - d_min;
+    if !u_delta.is_finite() || !v_delta.is_finite() || !d_delta.is_finite() {
+        return Err("mesh contains non-finite vertex coordinates".into());
+    }
+    let vpw = (vp.2 - vp.0) as f64;
+    let vph = (vp.3 - vp.1) as f64;
+    let label_pad = 22.0f64.min(vph * 0.12);
+    let scale = (0.86 * vpw / u_delta.max(1e-4)).min(0.86 * (vph - label_pad) / v_delta.max(1e-4));
+
+    let bb_size = mesh.aabb().size();
+    let unit_str = unit.to_string().to_ascii_uppercase();
+    let x0 = 14i32;
+
+    // Pick a clean 1/2/5 * 10^k ruler bar length whose calibrated pixel span + label fit cleanly inside `size`.
+    let target_world = (0.45 * vpw / scale).max(1e-6);
+    let mut exp = target_world.log10().floor();
+    let norm = target_world / 10.0_f64.powf(exp);
+    let mut step_idx: usize = if norm >= 5.0 {
+        2
+    } else if norm >= 2.0 {
+        1
+    } else {
+        0
+    };
+    const NICE: [f64; 3] = [1.0, 2.0, 5.0];
+    let mut bar_world;
+    let mut bar_px;
+    let mut bar_label;
+    loop {
+        bar_world = NICE[step_idx] * 10.0_f64.powf(exp);
+        bar_px = (bar_world * scale).round() as i32;
+        bar_label = format!("{}{unit_str}", format_scale_num(bar_world));
+        let label_w = (bar_label.len() as i32) * 8;
+        let fits = bar_px <= ((size as f64) * 0.72) as i32
+            && x0 + bar_px + 8 + label_w <= size as i32 - 4;
+        if fits || bar_px <= 16 || exp <= -9.0 {
+            break;
+        }
+        if step_idx == 0 {
+            step_idx = 2;
+            exp -= 1.0;
+        } else {
+            step_idx -= 1;
+        }
+    }
+    bar_px = bar_px.max(8).min((size as i32 - x0 - 16).max(8));
+
+    let w_str = format_scale_num(bb_size.x);
+    let h_str = format_scale_num(bb_size.z);
+    let top_label = if size < 220 {
+        format!("W={w_str} H={h_str} {unit_str}")
+    } else {
+        format!("SCALE W={w_str} H={h_str} {unit_str}")
+    };
+
+    let prep = prepare_render_mesh(mesh, false);
+    let mut proj_verts: Vec<[f32; 3]> = vec![[0.0; 3]; mesh.verts.len()];
+    RENDER_POOL.with(|pool| {
+        let mut fb = pool.borrow_mut();
+        fb.reset(size, size);
+        rasterize_prepared_into_vp(
+            &mut fb,
+            mesh,
+            &prep,
+            &mut proj_verts,
+            &top_label,
+            &cam,
+            vp,
+            Some((u_min, u_max, v_min, v_max, d_min, d_max)),
+            None,
+        )?;
+        // Draw calibrated scale bar in the bottom margin.
+        let y_bar = size as i32 - (ruler_h / 2) - 2;
+        let x1 = (x0 + bar_px).min(size as i32 - 14);
+        let x_mid = (x0 + x1) / 2;
+        for x in x0..=x1 {
+            fb.set_px(x, y_bar, 48, 58, 74);
+            fb.set_px(x, y_bar + 1, 48, 58, 74);
+        }
+        for tx in [x0, x_mid, x1] {
+            let tick_h = if tx == x_mid { 4 } else { 6 };
+            for dy in -tick_h..=tick_h {
+                fb.set_px(tx, y_bar + dy, 48, 58, 74);
+            }
+        }
+        let full_vp = (0, 0, size as i32, size as i32);
+        fb.draw_label(x1 + 8, y_bar - 4, &bar_label, full_vp);
+        Ok(encode_png_rgb(size as u32, size as u32, &fb.rgb))
+    })
+}
+
+/// Render a named view (`quad`, `front`, `back`, `right`, `left`, `top`, `iso`, `wire`, `section`, `scale`) to a PNG file.
 pub fn render_view_png(mesh: &PolyMesh, path: &Path, size: usize, view: &str) -> Result<(), String> {
-    let bytes = render_view_png_bytes(mesh, size, view)?;
+    render_view_png_with_unit(mesh, path, size, view, crate::units::Unit::Meter)
+}
+
+/// Like [`render_view_png`], formatting `scale` ruler labels in `unit`.
+pub fn render_view_png_with_unit(
+    mesh: &PolyMesh,
+    path: &Path,
+    size: usize,
+    view: &str,
+    unit: crate::units::Unit,
+) -> Result<(), String> {
+    let bytes = render_view_png_bytes_with_unit(mesh, size, view, unit)?;
     let f = File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
     let mut w = BufWriter::new(f);
     w.write_all(&bytes).map_err(|e| e.to_string())?;

@@ -1,20 +1,26 @@
 # Formion Core Roadmap
 
-Current status (`v0.4.6`) and planned milestones for **Formion Core** (`formion-core`).
+Current status (`v0.4.6` crate line, independent Formion Core development) and planned milestones for **Formion Core** (`formion-core`).
 
-## Shipped (`v0.4.6`)
+## Shipped
 
 - **Core polyhedral kernel (`sculta-core`)**:
   - Double-precision (`f64`) `PolyMesh`, semantic face/edge selectors, copy-on-write `Scene` transactions (`checkpoint`, `rollback`, `undo`, `reset`), and unit system (`um`, `mm`, `cm`, `m`, `in`, `ft`).
   - BVH-localized CSG booleans with exact CDT splitting, coplanar tie-breaking, perturbation retry, and incremental self-intersection & manifold certificates.
   - Modeling operators: `bevel`, `shell`, `solidify`, `subsurf`, `extrude`, `inset`, `deform` (`bend`/`twist`/`taper`/`curve`/`lattice`), `bezier`, `nurbs`, `sweep`, `loft`, `sheet`, `revolve`, `gear`, `thread`, `text3d`, `unwrap` (LSCM UVs), `vcolor` (`COLOR_0`), `decimate` (QEM), `remesh` (Surface Nets), `bisect`, `group`, `inst`, `pivot`.
-  - Deterministic Layer A craftsmanship lint (`sculta lint` / `--critique`) and BVH pairwise assembly contact graph.
-  - Pure-Rust software studio PNG renderer (`quad|front|back|right|left|top|iso` + explicit `--camera`) and dimensioned 3-view SVG blueprint drafter.
-  - Exporters/importers: `.glb`, analytic B-Rep `.step`/`.stp`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, plus `.blend` export bridge.
-- **Runtime surfaces**:
-  - Native CLI (`sculta`), stdio MCP server (`sculta-mcp`) with opt-in fail-closed `--root` confinement and 16 MiB frame guard.
-  - Universal zero-dependency npm WASM package (`formion-core`: Node/Bun/Deno, Cloudflare Workers `workerd`, Edge, browsers) with `formion-core` / `formion-mcp` CLIs.
-  - Opt-in HTTP/1.1 microservice (`sculta-server`) with `< 5 MB` `FROM scratch` `Dockerfile` and offline Python sandbox kit (`sandbox/sculta.py`).
+  - Deterministic Layer A craftsmanship lint (`sculta lint` / `--critique`), BVH pairwise assembly contact graph, concave-safe exact clearance, and stateless kinematic sweeps (`swing_clearance`, `slide_clearance`, `check_connected`).
+  - **Deterministic procedural rigid & kinematic animation engine (`sculta-core::anim`)**: named multi-track keyframe clips (`Translation`, `Rotation`, `Scale`), `Linear`/`Step`/`Smooth` interpolation, automatic multi-turn quaternion substepping with shortest-path SLERP and hemisphere alignment, pivot-relative motion, hierarchical `group(...)` propagation, `anim_clear(...)` collision verification, and standard core glTF 2.0 `"animations"` export (zero extensions).
+  - Pure-Rust software studio PNG renderer (`quad|front|back|right|left|top|iso`, explicit `--camera`, multi-frame animation storyboards `anim[:clip[:cam]]` / `anim@<t>`, and diagnostic modes `wire`, `section[:x|y|z]`, `scale`) plus dimensioned 3-view SVG blueprint drafter.
+  - Exporters/importers: `.glb` (PBR + UVs + `COLOR_0` + glTF 2.0 `animations`), analytic B-Rep `.step`/`.stp`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, plus `.blend` export bridge.
+- **Language & agent piloting (`sculta-lang`)**:
+  - `Sculta-Pipe` and `Sculta-DSL`, persistent scalars, `def` macros, list comprehensions, and synchronized GBNF grammar ([grammar/sculta_pipe.gbnf](grammar/sculta_pipe.gbnf)).
+  - Declarative transactional `assert` contracts with comparison/logical operators (`==`, `!=`, `<`, `<=`, `>`, `>=`, `and`, `or`, `not`), `grounded`, `connected`, `intersects`, `section_loops`, `section_area`, `volume`, `swing_clear`, `slide_clear`, `anim`, and `anim_clear`.
+  - Lazy on-demand topic specs (`deform`, `curves`, `uv`, `normals`, `remesh`, `scene`, `assert`, `anim`, `stdlib` industrial-design recipes).
+- **Runtime surfaces & security hardening**:
+  - Native CLI (`sculta`, including offline `doctor [--json]` and `--time`/`--clip` pose export) and stdio MCP server (`sculta-mcp`) with fail-closed `--root` / `SCULTA_MCP_ROOT` symlink/junction confinement, bounded 16 MiB framing, and untrusted asset DoS/OOM caps.
+  - Universal zero-dependency npm WASM package (`formion-core`: Node/Bun/Deno, Cloudflare Workers `workerd`, Edge, browsers) with `formion-core` / `formion-mcp` CLIs at full feature and security parity.
+  - Opt-in HTTP/1.1 microservice (`sculta-server`) hardened against Slowloris & HTTP smuggling (`< 5 MB` `FROM scratch` `Dockerfile`) and offline Python sandbox kit (`sandbox/sculta.py`).
+  - Independent pure-Python + NumPy verification and benchmark harness (`bench/verify_formion.py`) validating manifoldness, Euler characteristic, signed volume, glTF 2.0 animation schemas, and Native=WASM parity.
 - **Opt-in domain addons**:
   - `sculta-print` Tier 1: 3D-printing DFM audit, 18 printer profiles (FDM/SLA/SLS), auto-orientation, diagnostic heatmaps, multi-color `.3mf` export, and MCP tools.
   - `sculta-cad`: STEP AP203/AP214/AP242 import & inspection, rational NURBS surfacing, CNC machinability DFM, ISO 286 fits, metric fastener tables, parametric slider schemas, and spatial probing.
@@ -24,12 +30,12 @@ Current status (`v0.4.6`) and planned milestones for **Formion Core** (`formion-
 
 Detailed design blueprints live in [contribute/README.md](contribute/README.md):
 
-1. **Core Craftsmanship & Agent Piloting** ([contribute/craftsmanship.md](contribute/craftsmanship.md))
-   - Declarative spatial assertions (`assert clearance(...)`, `assert connected(...)`, `assert swing_clear(...)`, `assert slide_clear(...)`).
-   - Lazy industrial-design macro stdlib (`inspect(topic="stdlib")`).
-   - Diagnostic renderer modes (`section`, `wire`, `scale`) and `doctor` self-check command.
+1. **Advanced Procedural Animation & Mechanism Verification**
+   - Procedural gear/cam/linkage kinematic drivers (coupled ratio tracks, smooth cubic Hermite/Bezier timing curves, animated camera paths via `--camera` frame lists).
+   - Continuous swept-volume collision envelopes and contact-force/clearance timelines for articulated assemblies.
+   - Expanded `inspect(topic="stdlib")` mechanical/architectural recipe library and versioned parametric fixtures.
 2. **3D Printing Addon Tier 2/3** ([contribute/sculta-print.md](contribute/sculta-print.md))
-   - Multi-plate packing, expanded slicer/LAN printer integrations, and articulated print-in-place travel checks.
+   - Multi-plate packing, expanded slicer/LAN printer integrations, and articulated print-in-place travel checks using `anim_clear(...)`.
 3. **Game Engine Addon (`sculta-ue`)** ([contribute/sculta-ue.md](contribute/sculta-ue.md))
    - `UCX_`/`UBX_` collision hulls, UV2 lightmap channels, LOD chains, and `.usda` export as an opt-in crate.
 4. **Quad Retopology Feasibility** ([contribute/retopo.md](contribute/retopo.md))
@@ -37,10 +43,10 @@ Detailed design blueprints live in [contribute/README.md](contribute/README.md):
 
 ## Companion-App Boundaries
 
-Formion Core focuses on fast, deterministic, headless procedural solid/mesh modeling, strict manifold verification, CAD/slicer exports, engineering drawings, and lightweight studio previews.
+Formion Core focuses on fast, deterministic, headless procedural solid/mesh modeling, strict manifold verification, rigid/hierarchical/kinematic procedural animation (glTF 2.0 `animations` + zero-GPU storyboards), CAD/slicer exports, engineering drawings, and lightweight studio/diagnostic previews.
 
 Tasks intentionally left to Blender or dedicated companion engines (orchestrated via [examples/goal-planner/README.md](examples/goal-planner/README.md)):
 - Opening/editing native `.blend` project files
-- Character rigging, skinning, and keyframe animation (`BoneDry` / Blender)
+- Skeletal character rigging, vertex skinning (`JOINTS_0`/`WEIGHTS_0`), and organic character animation (`BoneDry` / Blender)
 - Mesh conditioning, collider baking, and PBR texture map baking (`Hullyeah` / Blender)
 - Organic digital sculpting and photorealistic path-traced rendering (`Jolteon` / Blender)

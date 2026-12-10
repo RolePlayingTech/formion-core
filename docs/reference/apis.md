@@ -10,7 +10,7 @@ Exact interface contracts verified against `roleplayingtech/formion-core` `v0.4.
 - **Protocol version**: `"2024-11-05"`.
 - **Server identity**: `{ "name": "sculta-mcp", "version": "0.4.6" }`.
 - **Supported methods**: `initialize`, `ping`, `tools/list`, `tools/call`.
-- **Token budget**: The contributor ceiling is fewer than 800 `o200k` tokens across all four tool definitions.
+- **Token budget**: Exactly 4 tools with progressive `inspect(topic=...)` disclosure (`1,094` `cl100k_base` tokens / `3,398` compact JSON chars across all four tool definitions, exact Native = WASM parity).
 - **File-access roots (opt-in)**: start either server with `--root DIR` (repeatable) or `SCULTA_MCP_ROOT=DIR[:DIR]` (semicolon-separated on Windows) to confine `eval.out`, `export.path`/`paths`, and `load()`/`import()` files to those folders. Symlinks (including dangling links) are resolved and `..` is collapsed before the check; a request with any path outside the roots is refused whole, before anything is written. Without a root the servers keep their unrestricted behaviour. Both native (`sculta-mcp`, `sculta-print --mcp`, `sculta-cad --mcp`) and WASM (`formion-mcp` / `bin/sculta-mcp.mjs`) exit 2 when a root is blank, a `--root` has no folder, or a root is not an existing folder. Recommended whenever an agent can be steered by untrusted content.
 - **Same roots for `sculta-print --mcp` and `sculta-cad --mcp`**: both accept the same `--root DIR` / `SCULTA_MCP_ROOT` and apply it to every file a tool reads or writes: `input` files, `out` and `heatmap_out`, and `load()`/`import()` inside scripts. Any argument after `--mcp` other than `--root` is a usage error (exit 2), so a typo cannot start an unrestricted server.
 
@@ -18,10 +18,10 @@ Exact interface contracts verified against `roleplayingtech/formion-core` `v0.4.
 
 | Tool | Arguments | Defaults / behavior |
 | --- | --- | --- |
-| `eval` | `{ code: string, strict?: boolean, out?: string[], part?: string, scene?: boolean, size?: integer, view?: "quad" \| "front" \| "back" \| "right" \| "left" \| "top" \| "iso" }` | `strict` defaults to `true`. Executes `Sculta-Pipe` transactionally with auto-rollback on error or strict invariant failure. Scalar variables persist across calls (and roll back with `tx`); `_`-prefixed mesh vars stay local. Embeds `SPEC_PIPE` in the tool description. `out` exports or renders the listed paths in the same call (`.png` also returns inline). `scene: true` includes all named parts; `size` and `view` apply to fused previews. |
-| `inspect` | `{ topic?: "deform" \| "curves" \| "uv" \| "normals" \| "remesh" \| "scene", part?: string, lint?: boolean }` | With no `topic`, `part`, or `lint`, returns compact scene state, invariants, and tags. `part` returns that part's compiled features. `lint: true` runs Layer A craftsmanship checks and the pairwise contact graph. With `topic`, returns the domain specification for that topic. |
-| `tx` | `{ action: "checkpoint" \| "rollback" \| "undo" \| "reset", tag?: string }` | `tag` defaults to `"default"`. Mutates or restores O(1) `Arc<PolyMesh>` scene snapshots (including scalar variables and `Scene.unit`). |
-| `export` | `{ path?: string, paths?: string[], part?: string, scene?: boolean, size?: integer, view?: "quad" \| "front" \| "back" \| "right" \| "left" \| "top" \| "iso" }` | Writes `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via local Blender bridge), or `.png` (`size` defaults to `512`). Provide `path` and/or a non-empty `paths` array; omitting both returns `ERR: missing 'path' or non-empty 'paths'`. Named `view` selects the PNG camera. When `scene: true`, exports or renders all named parts together. |
+| `eval` | `{ code: string, strict?: boolean, out?: string[], part?: string, scene?: boolean, size?: integer, view?: string }` | `strict` defaults to `true`. Executes `Sculta-Pipe` transactionally with auto-rollback on error, strict invariant failure, or failing `assert`. Scalar variables and animation clips persist across calls (and roll back with `tx`); `_`-prefixed mesh vars stay local. Embeds `SPEC_PIPE` in the tool description. `out` exports or renders the listed paths in the same call (`.png` also returns inline). `scene: true` includes all named parts; `size` and `view` (`quad\|front\|back\|right\|left\|top\|iso\|wire\|section[:x\|y\|z]\|scale\|anim[:clip[:cam]]\|anim@<t>`) apply to fused previews. |
+| `inspect` | `{ topic?: "deform" \| "curves" \| "uv" \| "normals" \| "remesh" \| "scene" \| "assert" \| "anim" \| "stdlib", part?: string, lint?: boolean }` | With no `topic`, `part`, or `lint`, returns compact scene state, invariants, tags, and animation clip summaries. `part` returns that part's compiled features. `lint: true` runs Layer A craftsmanship checks and the pairwise contact graph. With `topic`, returns the domain specification for that topic. |
+| `tx` | `{ action: "checkpoint" \| "rollback" \| "undo" \| "reset", tag?: string }` | `tag` defaults to `"default"`. Mutates or restores O(1) `Arc<PolyMesh>` scene snapshots (including scalar variables, `Scene.unit`, and animation clips). |
+| `export` | `{ path?: string, paths?: string[], part?: string, scene?: boolean, size?: integer, view?: string }` | Writes `.glb` (with glTF 2.0 `animations`), `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via local Blender bridge), or `.png` (`size` defaults to `512`). Provide `path` and/or a non-empty `paths` array; omitting both returns `ERR: missing 'path' or non-empty 'paths'`. Named `view` selects the PNG camera, diagnostic mode (`wire`, `section[:x\|y\|z]`, `scale`), or animation storyboard (`anim[:clip[:cam]]`, `anim@<t>`). When `scene: true`, exports or renders all named parts together. |
 
 ## JavaScript / TypeScript / Edge WASM API (`formion-core`)
 
@@ -63,11 +63,12 @@ Zero runtime dependencies and zero top-level `node:*` imports.
 ### `ScultaEngine`, `ScultaSession`, and isolate trap recovery
 
 - `engine.spec(opts?: EngineSpecOptions): string`: returns the compiled language specification or GBNF grammar.
-- `engine.specTopic(topic: string): string`: returns the domain specification for `"deform"`, `"curves"`, `"uv"` / `"normals"`, `"remesh"`, or `"scene"`.
+- `engine.specTopic(topic: string): string`: returns the domain specification for `"deform"`, `"curves"`, `"uv"` / `"normals"`, `"remesh"`, `"scene"`, `"assert"`, `"anim"`, or `"stdlib"`.
 - `engine.createSession(): ScultaSession`: allocates a stateful WASM scene session.
 - `session.setUnit(unit: ScultaUnit | string): string`: sets the session model unit (`m|cm|mm|um|in|ft`).
 - `session.insertAsset(name: string, bytes: Uint8Array): string`: attaches an in-memory `.glb`/`.obj`/`.stl` asset for `load(name)` in WASM.
 - `session.eval(code: string, opts?: SessionEvalOptions): ScultaObservation`: evaluates code against the persistent scene.
+- `session.poseAt(time: number, clip?: string): string`: evaluates the named (or first) animation clip at timestamp `time` in place on the session's parts.
 - `session.inspect(): ScultaObservation`: returns the current scene observation without mutating state.
 - `session.inspectPart(part: string): string`: returns a single named part's invariants, tags, and sync status.
 - `session.syncStatus(): ScultaSyncStatus`: returns revision, render/export staleness, part count, and consumed helpers.
