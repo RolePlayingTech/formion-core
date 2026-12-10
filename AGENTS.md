@@ -57,3 +57,5 @@ python3 research/scripts/validate_kb.py
 ```
 
 See [SKILL.md](SKILL.md), [llms.txt](llms.txt), [PROVENANCE.md](PROVENANCE.md), [docs/development-harness.md](docs/development-harness.md), [docs/agent-setup.md](docs/agent-setup.md), [docs/reference/apis.md](docs/reference/apis.md), and [CONTRIBUTING.md](CONTRIBUTING.md) for full details.
+
+**CI policy:** GitHub Actions workflows are intentionally paused and archived in `.github/workflows-disabled/`. Run all applicable verification gates locally or on explicitly authorized compute; record actual results. Do not restore or enable hosted workflows without owner authorization. A missing CI run is not a passing test.

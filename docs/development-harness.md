@@ -154,3 +154,5 @@ Measured directly on this host (`rustc 1.100.1`, `node v22.14.0`, `python 3.12.3
 | Curved-tool fuzz soak (11,000 ops) | — | 1,224.3 ms (0.111 ms/op) | 0 panics, 0 NaNs; 98.3% WT mutating; 100% WT under strict rollback |
 | Extreme-argument chains (`FORMION_FUZZ_CHAINS=500`) | — | 500 chains (slowest 0.56 s) | 0 panics, 0 NaNs |
 | Animated clip + glTF 2.0 + clearance fuzz (100 clips) | — | 0.04 s | 0 panics, deterministic byte-identical `.glb` replay |
+
+**CI policy:** GitHub Actions workflows are intentionally paused and archived in `.github/workflows-disabled/`. Run all applicable verification gates locally or on explicitly authorized compute; record actual results. Do not restore or enable hosted workflows without owner authorization. A missing CI run is not a passing test.
