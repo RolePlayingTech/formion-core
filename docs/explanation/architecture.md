@@ -2,6 +2,8 @@
 
 Formion Core (built on the Sculta engine) is organized as a single pure-Rust geometry and language core surrounded by thin runtime surfaces and opt-in domain addons: a native CLI, a stdio MCP server, a universal WebAssembly npm package (`formion-core` for Node, Cloudflare Workers, Edge, and browsers), an opt-in HTTP microservice (`sculta-server`), an opt-in 3D printing DFM crate (`sculta-print`), and an opt-in mechanical CAD crate (`sculta-cad`). Every surface delegates parsing, execution, invariant verification, rendering, and export to the same underlying crates so a modeling script produces identical geometry regardless of where it runs.
 
+The architecture below describes the inherited Sculta-based baseline, not the planned Formion motion or other future modules. See [development harness](../development-harness.md) for current guarantees and validation requirements.
+
 ## Eight crates, two membership tiers
 
 The Cargo workspace splits eight crates into two explicit tiers to protect compile times, binary size, and zero-dependency portability:
@@ -52,7 +54,7 @@ Every script evaluation flows through the same deterministic lifecycle inside `s
 ```mermaid
 flowchart LR
   P["Pipe / DSL Script"] --> PARSE["sculta-lang Parser + GBNF"]
-  PARSE --> SNAP["Scene: Push O(1) Arc CoW Snapshot"]
+  PARSE --> SNAP["Scene: Push Arc CoW Snapshot"]
   SNAP --> EXEC["PolyMesh Ops & BVH CSG"]
   EXEC --> GATE{"MeshInvariants Gate (WT=ok, NM=0)"}
   GATE -- "strict fail / error" --> RB["Auto-Rollback (Restore Arc + Unit)"]
@@ -62,7 +64,7 @@ flowchart LR
 ```
 
 1. **Parsing**: `sculta-lang` parses either `Sculta-Pipe` or `Sculta-DSL` into operations against a `Scene`. Because the GBNF grammar is compiled directly into the crate, local LLM samplers and the parser stay aligned.
-2. **Copy-on-write snapshotting**: Before executing statements, `Scene` pushes a lightweight `SceneSnapshot` onto its undo stack. Because every named part is held in a `BTreeMap<String, Arc<PolyMesh>>`, snapshotting shares immutable mesh buffers in `O(1)` time without copying vertex or face arrays. The snapshot also records `op_counter`, `last_modified`, and the active `Unit`.
+2. **Copy-on-write snapshotting**: Before executing statements, `Scene` pushes a lightweight `SceneSnapshot` onto its undo stack. Because every named part is held in a `BTreeMap<String, Arc<PolyMesh>>`, snapshotting shares immutable mesh buffers without copying vertex or face arrays. Copying scene maps, instance metadata and history is not O(1) in the number of scene entries; measure this cost in long-lived sessions. The snapshot also records `op_counter`, `last_modified`, and the active `Unit`.
 3. **Polyhedral execution**: Operations create a new `PolyMesh` for the mutated part and replace only its `Arc<PolyMesh>` entry in the map while unmodified parts stay shared across snapshots, applying double-precision geometric transformations or BVH-localized booleans and propagating semantic face tags (`top`, `bottom`, `hole`, `bevel`, `side`).
 4. **Post-evaluation invariant gate**: `MeshInvariants::compute` performs a single-pass half-edge grouping (a counting sort by vertex) and Union-Find component analysis to verify watertightness, non-manifold edge count, boundary edges, winding consistency, finite vertices, degenerate face count, signed volume, surface area, and compactness.
 5. **Commit or automatic rollback**: If an operator errors or strict mode rejects any invariant, `Scene` pops the pre-evaluation snapshot and restores both geometry and unit state cleanly. Otherwise, it computes a concise delta against the previous state and returns the `~100`-token observation text alongside structured invariants.

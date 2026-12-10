@@ -2,12 +2,25 @@
 
 Instructions for AI coding agents using or contributing to **Formion Core** (`formion-core`).
 
+## 0. Project mandate for coding agents
+
+Formion is an independently developed, GPL-licensed, AI-native procedural 3D engine derived from [Sculta](https://github.com/wrong-nebula/sculta). It is not a clean-room implementation. Preserve upstream attribution, license, notices and compatibility where useful; never describe inherited algorithms as original Formion work.
+
+Before implementation, read [development harness](docs/development-harness.md), [roadmap](ROADMAP.md), [contribution rules](CONTRIBUTING.md) and [provenance](PROVENANCE.md). The harness defines priorities, verification gates and completion evidence; these apply to every coding agent and subagent.
+
+- Act autonomously within the requested scope: inspect, reproduce, implement, test, review and iterate. No approval is needed for routine reversible engineering decisions.
+- Prefer small, proven changes over speculative frameworks, rewrites, extra crates, dependencies or features. Preserve CPU-only operation, deterministic behavior, strict geometry and the compact MCP interface.
+- Establish a baseline; add a failing regression before fixing a bug when practical. Never weaken a test or strict mode to get a green result. Validate native and WASM/JS parity where relevant.
+- Multiple agents must use separate worktrees/branches and isolated outputs. Do not kill unrelated processes, delete other worktrees, revert unfamiliar changes or overwrite another agent's work.
+- Report actual results, failures, skipped gates, limitations and the exact tested commit. Never claim an unexecuted test passed. Do not publish a release or deploy an external service unless authorized.
+- Work on the highest-priority incomplete roadmap item unless the user's task specifies otherwise; avoid launching all future modules at once.
+
 ## 1. Interfaces
 
 - **MCP server (preferred for iterative modeling):**
-  - WASM (zero-install): `npx -y -p formion-core formion-mcp` (alias: `sculta-mcp`)
+  - WASM (zero-install): `npx -y -p formion-core formion-mcp` (published package, when available; alias: `sculta-mcp`)
   - Native binary: `target/release/sculta-mcp`
-  - Security: pass `--root <dir>` (repeatable) or `SCULTA_MCP_ROOT=<dir>` when processing untrusted prompts; blank, bare, or invalid roots exit with code `2`.
+  - Security: always configure an explicit dedicated `--root <dir>` (repeatable) or `SCULTA_MCP_ROOT=<dir>` for agent sessions; without roots filesystem access is unrestricted. This is path confinement, not an OS sandbox. Invalid roots must fail closed; use OS isolation for untrusted workloads.
   - Optional JSONL session log: `--log <path>` or `SCULTA_MCP_LOG=<path>`.
 - **CLI (single-shot pipelines):**
   - WASM: `npx -y formion-core ...` (aliases: `formion-core`, `sculta`)
@@ -32,7 +45,7 @@ Instructions for AI coding agents using or contributing to **Formion Core** (`fo
 | --- | --- |
 | `eval` | Run transactional `Sculta-Pipe` (`strict: true` default), auto-lint, and optionally render/export via `out: [...]` (`.png` returned inline). |
 | `inspect` | Inspect scene invariants, drill into a single part (`part`), run full craftsmanship lint + contact graph (`lint: true`), or fetch a `topic` spec. |
-| `tx` | O(1) copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`. |
+| `tx` | Copy-on-write mesh snapshots (scene metadata and history have copying costs): `checkpoint`, `rollback`, `undo`, `reset`. |
 | `export` | Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via local Blender bridge), or `.png` previews (`paths: [...]`, `scene: true`, `view`, `size`). |
 
 ## 4. Verification When Editing This Repository
@@ -41,6 +54,7 @@ Run the checks relevant to your changes before finishing:
 
 ```bash
 # JS / WASM / CLI / MCP smoke tests
+npm run build:wasm # when Rust/ABI changes
 npm test
 npm pack --dry-run
 

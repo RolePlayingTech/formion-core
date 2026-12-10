@@ -1,8 +1,12 @@
-# Formion Core (`formion-core` / Sculta Engine)
+# Formion Core (`formion-core`)
 
-> A lightweight pure-Rust headless 3D polyhedral modeling engine built for AI agents — Unix CLI, universal WASM library (`formion-core`), and minimal-schema MCP server. Single static binary, zero GPU required, strict watertight solid verification, ~16.9 ms cold-start eval + export.
+> Lightweight pure-Rust headless procedural 3D modeling engine derived from Sculta, with CLI, WASM and MCP. CPU-only operation and strict solid verification are core constraints. Historical benchmark results are not current performance guarantees.
 
 ## Repository Map
+
+- [PROVENANCE.md](PROVENANCE.md): Upstream origin, license, compatibility and known baseline comparison.
+- [docs/development-harness.md](docs/development-harness.md): Mandatory engineering workflow, safety requirements and quality gates.
+- [ROADMAP.md](ROADMAP.md): Independent Formion priorities and planned capabilities.
 
 - [Cross-engine goal planner](https://github.com/roleplayingtech/formion-core/blob/main/examples/goal-planner/README.md): Request named products from one engine or combine compatible producers in any dependency order.
 - [SKILL.md](SKILL.md): Ready-to-use Agent Skill (`name: sculta`) with token-efficient workflow, full syntax cheat sheet, verified recipes, and troubleshooting

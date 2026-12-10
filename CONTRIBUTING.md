@@ -2,6 +2,8 @@
 
 Thank you for contributing to **Formion Core** (`formion-core`). Please keep changes focused, deterministic, and within the architectural budgets below.
 
+Read [AGENTS.md](AGENTS.md) and the [development harness](docs/development-harness.md) before changing code. Preserve [upstream provenance](PROVENANCE.md).
+
 ## Architectural Budgets (Non-Negotiable)
 
 1. **Zero external runtime dependencies for JS/WASM & minimal native footprint**
@@ -14,7 +16,7 @@ Thank you for contributing to **Formion Core** (`formion-core`). Please keep cha
    - Every modeling operator and boolean path must preserve watertightness (`WT=ok`), zero non-manifold edges/vertices (`NM=0`), consistent winding, finite coordinates, and non-degenerate volume under `--strict`.
    - Never relax `--strict` to make tests pass.
 4. **Opt-in crate isolation**
-   - Specialized crates (`sculta-wasm`, `sculta-server`, `sculta-print`, `sculta-cad`) stay in `workspace.members` but **outside** `workspace.default-members` and **outside** `package.json` `"files"`, so core CLI/MCP/npm users pay zero extra bytes or tokens.
+   - Specialized crates (`sculta-wasm`, `sculta-server`, `sculta-print`, `sculta-cad`) stay in `workspace.members` but **outside** `workspace.default-members` ; source crates stay outside npm package files, while the WASM bundle and its JS adapters are intentionally shipped. Other opt-in domains must not silently inflate the core or MCP schema.
 
 ## Prerequisites
 
@@ -24,7 +26,7 @@ Thank you for contributing to **Formion Core** (`formion-core`). Please keep cha
 
 ## Verification Checklist
 
-Before opening a PR, run:
+Before opening a PR, run the applicable checks below and the additional change-specific gates in the harness. The fast CI command omits one long fuzz test; run that separately for geometry, parser or transaction changes.
 
 ```bash
 # 1. Rust formatting, Clippy (warnings denied), and workspace tests
@@ -51,7 +53,7 @@ python3 research/scripts/validate_kb.py
   - Every `unsafe` block requires a `// SAFETY:` comment explaining why invariants hold, with at most one unsafe op per block.
   - Prefer `#[expect(..., reason = "...")]` over bare `#[allow(...)]`.
 - Keep native (`crates/sculta-cli`, `crates/sculta-mcp`) and WASM (`bin/sculta.mjs`, `bin/sculta-mcp.mjs`, `lib/edge.mjs`, `lib/index.d.ts`) behavior and security checks (including `--root` fail-closed confinement) in parity.
-- For larger feature proposals or new opt-in addons, review the blueprints in [contribute/README.md](contribute/README.md) and open an issue first.
+- For larger feature proposals or new opt-in addons, review the roadmap and blueprints, record the design decision and scope in the PR or issue, and justify the feature with a measured use case. Do not create redundant tracking issues solely for ceremony.
 
 ## License
 

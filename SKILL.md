@@ -1,11 +1,11 @@
 ---
 name: sculta
-description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Sculta (a ~1.7 MB native / ~0.8 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/analytic B-Rep .step/.3mf/.stl/.obj/.blend export, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
+description: Create, modify, inspect, render and export 3D polyhedral models with Formion Core, a pure-Rust CPU-only engine derived from Sculta. Use for procedural mesh/CAD geometry, mechanical parts, GLB/STEP/3MF/STL/OBJ export, PNG previews and SVG blueprints.
 ---
 
-# Sculta — Headless 3D Modeling Skill
+# Formion Core — Headless 3D Modeling Skill
 
-Sculta is a lightweight pure-Rust headless 3D modeling engine (~1.7 MB native / ~0.8 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Sculta-Pipe`) into strict, watertight polyhedral solid geometry in ~5–17 ms with zero GPU required.
+Formion Core is a lightweight pure-Rust headless 3D modeling engine derived from Sculta. It evaluates the inherited Sculta-Pipe language into polyhedral geometry without requiring a GPU. Use strict mode to validate solids. The legacy skill name and language identifiers are retained for compatibility. See [provenance](PROVENANCE.md) and [development harness](docs/development-harness.md).
 
 ## Cross-engine goal planner
 
@@ -20,12 +20,14 @@ Connect `sculta-mcp` (native binary) or `npx -y -p formion-core formion-mcp` (ze
   "mcpServers": {
     "formion-core": {
       "command": "npx",
-      "args": ["-y", "-p", "formion-core", "formion-mcp"]
+      "args": ["-y", "-p", "formion-core", "formion-mcp", "--root", "/absolute/path/to/workdir"]
     }
   }
 }
 ```
-Exposed tools (4 tools, 900 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
+Use a dedicated existing workspace root and a locally built binary if the package is not published. Root checks are not an OS sandbox.
+
+Exposed tools (4 tools; native/WASM parity is a verification requirement; optional `--log <path>` JSONL session journal):
 - `eval` — Run transactional `Sculta-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
 - `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "deform"|"curves"|"uv"|"normals"|"remesh"|"scene"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.

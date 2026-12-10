@@ -53,7 +53,8 @@
     "AGENTS.md",
     "llms.txt",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "PROVENANCE.md"
   ],
   "scripts": {
     "build:wasm": "node scripts/build-wasm.mjs",

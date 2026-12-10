@@ -2,6 +2,8 @@
 
 Lightweight pure-Rust headless 3D polyhedral modeling engine built for AI agents — native CLI, universal WebAssembly library & CLI, minimal-schema MCP server, and opt-in HTTP, 3D printing, and CAD addons.
 
+Formion Core is an independently maintained derivative of [Sculta by wrong-nebula](https://github.com/wrong-nebula/sculta), distributed under GPL-3.0-or-later. Existing geometry, modeling language and runtime foundations are inherited from Sculta; Formion's own development focuses on reliable autonomous modeling, reproducible evaluation and optional procedural scene/motion workflows. See [provenance](PROVENANCE.md), [roadmap](ROADMAP.md) and [development harness](docs/development-harness.md). Planned features are not shipped capabilities.
+
 ![Formion Core hero showcase](assets/readme_hero.png)
 
 ## Highlights
@@ -15,6 +17,8 @@ Lightweight pure-Rust headless 3D polyhedral modeling engine built for AI agents
 ## Quickstart
 
 ### Zero-install CLI & MCP via npm (WASM)
+
+These npm commands require a published Formion package; otherwise build from the repository and use the local binaries.
 
 ```bash
 # Check version and inspect the concise language spec
@@ -43,13 +47,13 @@ Add to your MCP client config (`.mcp.json`, `.cursor/mcp.json`, Antigravity `mcp
   "mcpServers": {
     "formion-core": {
       "command": "npx",
-      "args": ["-y", "-p", "formion-core", "formion-mcp"]
+      "args": ["-y", "-p", "formion-core", "formion-mcp", "--root", "/absolute/path/to/workdir"]
     }
   }
 }
 ```
 
-Pass `"--root", "/path/to/workdir"` (or set `SCULTA_MCP_ROOT`) to confine all MCP file reads and exports to explicit directories.
+Replace the example root with an existing dedicated workspace (or set `SCULTA_MCP_ROOT`). Without configured roots MCP runs with unrestricted filesystem access under the process permissions. Root checks are not a complete OS security sandbox.
 
 ### JavaScript / TypeScript / Edge API
 
@@ -112,4 +116,4 @@ npm test
 
 ## License
 
-Licensed under [GPL-3.0-or-later](LICENSE).
+Licensed under [GPL-3.0-or-later](LICENSE). Preserve upstream notices and the history of modifications; see [PROVENANCE.md](PROVENANCE.md).

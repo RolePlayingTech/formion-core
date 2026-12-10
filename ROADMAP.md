@@ -2,7 +2,23 @@
 
 Current status (`v0.4.6`) and planned milestones for **Formion Core** (`formion-core`).
 
-## Shipped (`v0.4.6`)
+## Independent development direction
+
+Formion will prioritize reliable agent-native procedural geometry and verified scene creation, not a general-purpose Blender replacement. CPU-only core, deterministic outputs, strict geometry, portability and a small MCP schema remain product constraints. The work below is planned, not shipped. The inherited capabilities and design blueprints follow for context.
+
+| Priority | Deliverable | Acceptance evidence |
+| --- | --- | --- |
+| P0 | Establish provenance and baseline | Identify the exact imported upstream revision if recoverable; preserve notices; record upstream diff and reproducible baseline, with historical results clearly labeled. |
+| P1 | Correctness and safety hardening | Panic-safe rollback, certificate trust boundary, explicit filesystem confinement policy, bounded execution/memory for untrusted HTTP, structured eval vs export outcomes; regression tests and parity across relevant surfaces. |
+| P1 | Reproducible verification | CI on Linux/macOS/Windows as supported; actual packaged npm install smoke; full fuzz and Python E2E outside quick PR checks; external STEP validation; versioned performance and footprint budgets. |
+| P2 | Autonomous modeling | Minimal typed spatial assertions, actionable diagnostics and a verified plan/model/inspect/revise loop; independently validated dimensions, clearances and assembly constraints. |
+| P3 | First distinct Formion feature: procedural motion MVP | Optional deterministic transform/camera timeline, sampling and GLB animation or frame output; small documented demo and tests. No rigging, physics engine or mandatory GPU. |
+| P4 | Public benchmark and demo | Fixed, versioned tasks; paired success/failure denominators; independent geometry oracle; compare relevant OpenSCAD/CadQuery/build123d/Manifold workflows with fair budgets; reproducible token, latency, memory and quality metrics. |
+| P5 | Domain adapters | Game assets, terrain, technical/educational scenes and product visualization; only after validated demand and core stability. |
+
+See [development harness](docs/development-harness.md) for executable gates and the initial engineering backlog. Priorities may be reordered using measured evidence, but do not build speculative infrastructure.
+
+## Inherited baseline (`v0.4.6`)
 
 - **Core polyhedral kernel (`sculta-core`)**:
   - Double-precision (`f64`) `PolyMesh`, semantic face/edge selectors, copy-on-write `Scene` transactions (`checkpoint`, `rollback`, `undo`, `reset`), and unit system (`um`, `mm`, `cm`, `m`, `in`, `ft`).
@@ -20,7 +36,7 @@ Current status (`v0.4.6`) and planned milestones for **Formion Core** (`formion-
   - `sculta-cad`: STEP AP203/AP214/AP242 import & inspection, rational NURBS surfacing, CNC machinability DFM, ISO 286 fits, metric fastener tables, parametric slider schemas, and spatial probing.
   - Cross-engine goal planner (`examples/goal-planner`, `examples/rigid-stack`).
 
-## Planned Milestones
+## Inherited design blueprints (reassess against Formion priorities)
 
 Detailed design blueprints live in [contribute/README.md](contribute/README.md):
 
@@ -41,6 +57,6 @@ Formion Core focuses on fast, deterministic, headless procedural solid/mesh mode
 
 Tasks intentionally left to Blender or dedicated companion engines (orchestrated via [examples/goal-planner/README.md](examples/goal-planner/README.md)):
 - Opening/editing native `.blend` project files
-- Character rigging, skinning, and keyframe animation (`BoneDry` / Blender)
+- Character rigging, skinning, and advanced skeletal animation (`BoneDry` / Blender)
 - Mesh conditioning, collider baking, and PBR texture map baking (`Hullyeah` / Blender)
 - Organic digital sculpting and photorealistic path-traced rendering (`Jolteon` / Blender)
