@@ -231,7 +231,10 @@ pub fn export_mesh_with_options_named(mesh: &PolyMesh, path: &Path, opts: &GlbOp
             std::fs::write(path, bytes).map_err(|e| format!("create {}: {e}", path.display()))
         }
         #[cfg(not(target_arch = "wasm32"))]
-        "blend" => crate::export::write_blend_from_glb_bytes(&write_glb_bytes_opts(mesh, opts)?, path),
+        "blend" => crate::export::write_blend_from_glb_bytes(
+            &write_glb_bytes_opts_named(mesh, opts, name)?,
+            path,
+        ),
         _ => export_mesh_with_unit(mesh, path, opts.unit),
     }
 }

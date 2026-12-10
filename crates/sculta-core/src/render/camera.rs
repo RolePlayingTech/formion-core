@@ -121,24 +121,45 @@ impl Frame {
                 out.faces.push(face.clone());
                 continue;
             }
-            for tri in mesh.triangulate_face(i) {
+            let has_colors = face.colors.len() == face.verts.len();
+            for tri in mesh.triangulate_face_corners(i) {
                 let mut clipped = smallvec::SmallVec::<[usize; 4]>::new();
-                for (a, b) in tri.into_iter().zip([tri[1], tri[2], tri[0]]) {
+                let mut clipped_colors: Vec<[f32; 4]> = Vec::new();
+                for (ca, cb) in tri.into_iter().zip([tri[1], tri[2], tri[0]]) {
+                    let (a, b) = (face.verts[ca], face.verts[cb]);
                     let (p, q) = (mesh.verts[a], mesh.verts[b]);
                     let (da, db) = (self.distance(p), self.distance(q));
                     if da >= self.near {
                         clipped.push(a);
+                        if has_colors {
+                            clipped_colors.push(face.colors[ca]);
+                        }
                     }
                     if (da < self.near && db > self.near) || (da > self.near && db < self.near) {
+                        let t = (self.near - da) / (db - da);
                         let k = crate::mesh::edge_key(a, b);
                         clipped.push(*intersections.entry(k).or_insert_with(|| {
-                            out.add_vert(p + (q - p) * ((self.near - da) / (db - da)))
+                            out.add_vert(p + (q - p) * t)
                         }));
+                        if has_colors {
+                            let c0 = face.colors[ca];
+                            let c1 = face.colors[cb];
+                            let tf = t as f32;
+                            clipped_colors.push([
+                                c0[0] + (c1[0] - c0[0]) * tf,
+                                c0[1] + (c1[1] - c0[1]) * tf,
+                                c0[2] + (c1[2] - c0[2]) * tf,
+                                c0[3] + (c1[3] - c0[3]) * tf,
+                            ]);
+                        }
                     }
                 }
                 if clipped.len() >= 3 {
                     let index = out.add_face(clipped, face.op_id, None);
                     out.faces[index].mat_id = face.mat_id;
+                    if has_colors && clipped_colors.len() == out.faces[index].verts.len() {
+                        out.faces[index].colors = clipped_colors;
+                    }
                 }
             }
         }

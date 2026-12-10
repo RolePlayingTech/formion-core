@@ -465,6 +465,45 @@ fn segment_coplanar_patches(
     (patches, patch_of_face)
 }
 
+/// Compute angular sweep (in degrees) of a cylindrical feature after merging duplicate azimuths
+/// (from multi-ring meshes or CDT-triangulated walls) so `med_gap` reflects true angular step.
+fn compute_cylinder_arc_deg(mut angles: Vec<f64>) -> f64 {
+    if angles.len() < 2 {
+        return 0.0;
+    }
+    angles.sort_by(|a, b| a.total_cmp(b));
+    let mut unique: Vec<f64> = Vec::with_capacity(angles.len());
+    for a in angles {
+        if unique.last().is_none_or(|&prev| a - prev > 1e-4) {
+            unique.push(a);
+        }
+    }
+    if unique.len() >= 2 && (std::f64::consts::TAU + unique[0] - *unique.last().unwrap_or(&0.0)) <= 1e-4 {
+        unique.pop();
+    }
+    if unique.len() < 2 {
+        return 0.0;
+    }
+    let mut gaps: Vec<f64> = Vec::with_capacity(unique.len());
+    for i in 0..unique.len() {
+        let gap = if i + 1 < unique.len() {
+            unique[i + 1] - unique[i]
+        } else {
+            std::f64::consts::TAU + unique[0] - unique[i]
+        };
+        gaps.push(gap.max(0.0));
+    }
+    gaps.sort_by(|a, b| a.total_cmp(b));
+    let max_gap = *gaps.last().unwrap_or(&std::f64::consts::TAU);
+    let med_gap = gaps[gaps.len() / 2];
+    let is_full_ring = max_gap <= 52.0_f64.to_radians() && max_gap <= (1.6 * med_gap).max(1e-6);
+    if is_full_ring {
+        360.0
+    } else {
+        (360.0 - max_gap.to_degrees() + med_gap.to_degrees()).clamp(0.0, 360.0)
+    }
+}
+
 fn detect_analytic_cylinders(
     mesh: &PolyMesh,
     patch_of_face: &[Option<usize>],
@@ -563,7 +602,7 @@ fn detect_analytic_cylinders(
         }
 
         // Compute angular sweep around the exact cylinder axis from face centroids.
-        let mut angles: Vec<f64> = g
+        let angles: Vec<f64> = g
             .faces
             .iter()
             .map(|&fi| {
@@ -571,25 +610,7 @@ fn detect_analytic_cylinders(
                 d.dot(v).atan2(d.dot(u))
             })
             .collect();
-        angles.sort_by(|a, b| a.total_cmp(b));
-        let mut gaps: Vec<f64> = Vec::with_capacity(angles.len());
-        for i in 0..angles.len() {
-            let gap = if i + 1 < angles.len() {
-                angles[i + 1] - angles[i]
-            } else {
-                std::f64::consts::TAU + angles[0] - angles[i]
-            };
-            gaps.push(gap.max(0.0));
-        }
-        gaps.sort_by(|a, b| a.total_cmp(b));
-        let max_gap = *gaps.last().unwrap_or(&std::f64::consts::TAU);
-        let med_gap = gaps[gaps.len() / 2];
-        let is_full_ring = max_gap <= 52.0_f64.to_radians() && max_gap <= (1.6 * med_gap).max(1e-6);
-        let arc_deg = if is_full_ring {
-            360.0
-        } else {
-            (360.0 - max_gap.to_degrees() + med_gap.to_degrees()).clamp(0.0, 360.0)
-        };
+        let arc_deg = compute_cylinder_arc_deg(angles);
         if arc_deg < 175.0 {
             continue;
         }
@@ -787,32 +808,14 @@ fn detect_cylinders(
         }
 
         // Compute angular sweep around fitted circle center.
-        let mut angles: Vec<f64> = cluster
+        let angles: Vec<f64> = cluster
             .iter()
             .map(|&pid| {
                 let c = patches[pid].centroid;
                 (c.dot(v) - cy).atan2(c.dot(u) - cx)
             })
             .collect();
-        angles.sort_by(|a, b| a.total_cmp(b));
-        let mut gaps: Vec<f64> = Vec::with_capacity(angles.len());
-        for i in 0..angles.len() {
-            let gap = if i + 1 < angles.len() {
-                angles[i + 1] - angles[i]
-            } else {
-                std::f64::consts::TAU + angles[0] - angles[i]
-            };
-            gaps.push(gap.max(0.0));
-        }
-        gaps.sort_by(|a, b| a.total_cmp(b));
-        let max_gap = *gaps.last().unwrap_or(&std::f64::consts::TAU);
-        let med_gap = gaps[gaps.len() / 2];
-        let is_full_ring = max_gap <= 52.0_f64.to_radians() && max_gap <= (1.6 * med_gap).max(1e-6);
-        let arc_deg = if is_full_ring {
-            360.0
-        } else {
-            (360.0 - max_gap.to_degrees() + med_gap.to_degrees()).clamp(0.0, 360.0)
-        };
+        let arc_deg = compute_cylinder_arc_deg(angles);
         if arc_deg < 175.0 {
             continue;
         }
@@ -991,46 +994,61 @@ fn detect_symmetry(
         }
     }
 
-    let mut tris_cache: Option<Vec<([Vec3; 3], Aabb)>> = None;
-    let point_on_surface = |p: Vec3, cache: &mut Option<Vec<([Vec3; 3], Aabb)>>| -> bool {
-        let tris = cache.get_or_insert_with(|| {
-            let mut out = Vec::with_capacity(mesh.faces.len() * 2);
-            for (fi, &ok) in face_valid.iter().enumerate() {
-                if !ok {
-                    continue;
+    type SurfBvhCache = (Vec<([Vec3; 3], Aabb)>, crate::bvh4::Bvh4);
+    let mut surf_cache: Option<SurfBvhCache> = None;
+    let point_on_surface = |p: Vec3, cache: &mut Option<SurfBvhCache>| -> bool {
+            let (tris, bvh) = cache.get_or_insert_with(|| {
+                let mut out = Vec::with_capacity(mesh.faces.len() * 2);
+                for (fi, &ok) in face_valid.iter().enumerate() {
+                    if !ok {
+                        continue;
+                    }
+                    for [a, b, c] in mesh.triangulate_face(fi) {
+                        let va = mesh.verts[a];
+                        let vb = mesh.verts[b];
+                        let vc = mesh.verts[c];
+                        out.push((
+                            [va, vb, vc],
+                            Aabb {
+                                min: va.min(vb).min(vc),
+                                max: va.max(vb).max(vc),
+                            },
+                        ));
+                    }
                 }
-                for [a, b, c] in mesh.triangulate_face(fi) {
-                    let va = mesh.verts[a];
-                    let vb = mesh.verts[b];
-                    let vc = mesh.verts[c];
-                    out.push((
-                        [va, vb, vc],
-                        Aabb {
-                            min: va.min(vb).min(vc),
-                            max: va.max(vb).max(vc),
-                        },
-                    ));
+                let bvh = crate::bvh4::Bvh4::build(
+                    out.len(),
+                    |i| out[i].1,
+                    |i| out[i].0[0] + out[i].0[1] + out[i].0[2],
+                );
+                (out, bvh)
+            });
+            let mut found = false;
+            let qbb = Aabb { min: p, max: p };
+            bvh.for_each_aabb_overlap(&qbb, tol, |leaf| {
+                if found {
+                    return;
                 }
-            }
-            out
-        });
-        for &(tri, ref tbb) in tris.iter() {
-            if p.x < tbb.min.x - tol
-                || p.x > tbb.max.x + tol
-                || p.y < tbb.min.y - tol
-                || p.y > tbb.max.y + tol
-                || p.z < tbb.min.z - tol
-                || p.z > tbb.max.z + tol
-            {
-                continue;
-            }
-            let q = crate::spatial::closest_pt_on_tri(p, tri[0], tri[1], tri[2]);
-            if (p - q).len_sq() <= tol2 {
-                return true;
-            }
-        }
-        false
-    };
+                for &ti in leaf {
+                    let (tri, ref tbb) = tris[ti as usize];
+                    if p.x < tbb.min.x - tol
+                        || p.x > tbb.max.x + tol
+                        || p.y < tbb.min.y - tol
+                        || p.y > tbb.max.y + tol
+                        || p.z < tbb.min.z - tol
+                        || p.z > tbb.max.z + tol
+                    {
+                        continue;
+                    }
+                    let q = crate::spatial::closest_pt_on_tri(p, tri[0], tri[1], tri[2]);
+                    if (p - q).len_sq() <= tol2 {
+                        found = true;
+                        return;
+                    }
+                }
+            });
+            found
+        };
 
     let v_stride = (mesh.verts.len() / 2048).max(1);
     let f_stride = (mesh.faces.len() / 1024).max(1);
@@ -1070,7 +1088,7 @@ fn detect_symmetry(
                     }
                 }
             }
-            if !found && !point_on_surface(mirrored, &mut tris_cache) {
+            if !found && !point_on_surface(mirrored, &mut surf_cache) {
                 misses += 1;
                 if misses > max_misses {
                     return false;
@@ -1095,7 +1113,7 @@ fn detect_symmetry(
                 continue;
             }
             f_checked += 1;
-            if !point_on_surface(mirror(c), &mut tris_cache) {
+            if !point_on_surface(mirror(c), &mut surf_cache) {
                 f_misses += 1;
                 if f_misses > max_f_misses {
                     return false;
@@ -1251,6 +1269,11 @@ fn estimate_wall_thickness(
     }
 
     let eps = (1e-5 * diag).max(1e-7);
+    let bvh = crate::bvh4::Bvh4::build(
+        tris.len(),
+        |i| tris[i].aabb,
+        |i| tris[i].v0 * 3.0 + tris[i].e1 + tris[i].e2,
+    );
     let mut distances: Vec<f64> = Vec::with_capacity(sample_faces.len());
 
     for fi in sample_faces {
@@ -1260,15 +1283,18 @@ fn estimate_wall_thickness(
 
         let mut best_t = f64::INFINITY;
         let mut best_dot = 0.0;
-        for tri in &tris {
-            if !ray_hits_aabb(orig, dir, &tri.aabb, best_t) {
-                continue;
+        bvh.traverse_ray_ordered(orig, dir, 0.0, &mut best_t, |leaf, cur_best| {
+            for &ti in leaf {
+                let tri = &tris[ti as usize];
+                if !ray_hits_aabb(orig, dir, &tri.aabb, *cur_best) {
+                    continue;
+                }
+                if let Some(t) = ray_tri_hit(orig, dir, tri, 0.0, *cur_best) {
+                    *cur_best = t;
+                    best_dot = tri.normal.dot(fn0);
+                }
             }
-            if let Some(t) = ray_tri_hit(orig, dir, tri, eps, best_t) {
-                best_t = t;
-                best_dot = tri.normal.dot(fn0);
-            }
-        }
+        });
         if best_t.is_finite() && best_dot < -0.5 {
             distances.push(best_t + eps);
         }

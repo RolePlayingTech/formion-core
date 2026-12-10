@@ -885,7 +885,60 @@ section(flange, 0.0)
     assert.equal(rTiny.result.isError, false, rTiny.result.content[0].text);
     assert.ok(rTiny.result.content[0].text.includes("128x128"), rTiny.result.content[0].text);
   }
-  console.log("PASS 6/6: MCP --root confinement (fail-closed args, frame limit, writes, symlinks, load(), parity)");
+
+  // Iteration 2 parity: `inspect(topic="assert")`, transactional `assert`, and kinematic clearance sweeps in WASM MCP.
+  {
+    const assertTopic = await getSpecTopic("assert");
+    assert.ok(assertTopic.includes("swing_clear") && assertTopic.includes("slide_clear"), assertTopic);
+    const iter2Reqs = [
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "inspect", arguments: { topic: "assert" } } },
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "eval",
+          arguments: {
+            code: [
+              'units("mm")',
+              'door = box(10, 1, 20, at=(5, 0, 10)) | pivot((0, 0, 10))',
+              'post = box(2, 2, 20, at=(2, 4, 10))',
+              'assert grounded(door) and connected(["door"])',
+              'assert swing_clear(door, post, axis=z, deg=-90, steps=12) > 2.0',
+            ].join("\n"),
+          },
+        },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: {
+          name: "eval",
+          arguments: {
+            code: 'temp = box(4, 4, 4, z0=5)\nassert swing_clear(door, post, axis=z, deg=90, steps=12) >= 0, "hit"',
+          },
+        },
+      },
+      { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "inspect", arguments: {} } },
+    ];
+    const iter2Run = spawnSync(process.execPath, [mcpBin, "--root", rootDir], {
+      input: iter2Reqs.map((r) => JSON.stringify(r)).join("\n") + "\n",
+      encoding: "utf-8",
+    });
+    assert.equal(iter2Run.status, 0, iter2Run.stderr);
+    const [rTopic, rPass, rFail, rInsp] = iter2Run.stdout.trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(rTopic.result.isError, false, rTopic.result.content[0].text);
+    assert.ok(rTopic.result.content[0].text.includes("swing_clear"), rTopic.result.content[0].text);
+    assert.equal(rPass.result.isError, false, rPass.result.content[0].text);
+    assert.equal(rFail.result.isError, true, "failing assert must error");
+    assert.ok(
+      rFail.result.content[0].text.includes("COLLISION") && rFail.result.content[0].text.includes("hit"),
+      rFail.result.content[0].text
+    );
+    assert.ok(!rInsp.result.content[0].text.includes("temp:"), "failing assert must roll back temp part");
+  }
+  console.log("PASS 6/6: MCP --root confinement (fail-closed args, frame limit, writes, symlinks, load(), parity, assertions)");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

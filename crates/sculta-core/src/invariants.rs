@@ -159,7 +159,8 @@ impl MeshInvariants {
                 }
                 let f_area = 0.5 * area_vec.len();
                 surface_area += f_area;
-                if f_area < 1e-12 {
+                let degen_thresh = (1e-12 * bb.size().len_sq()).max(1e-24);
+                if f_area < degen_thresh {
                     degenerate_faces += 1;
                 }
             } else {
@@ -719,6 +720,57 @@ impl LintReport {
     }
 }
 
+/// Count connected boundary shells with strictly positive signed volume (distinguishing
+/// independent floating solids from enclosed inward cavities such as `shell(..., open_top=false)`).
+pub fn count_positive_shells(mesh: &PolyMesh) -> usize {
+    let groups = crate::boolean::connected_face_groups(mesh);
+    let mut positive = 0usize;
+    for group in groups {
+        let mut vol6 = 0.0f64;
+        let origin = group
+            .first()
+            .and_then(|&fi| mesh.faces[fi].verts.first())
+            .map(|&vi| mesh.verts[vi])
+            .unwrap_or(Vec3::ZERO);
+        for fi in group {
+            for [ia, ib, ic] in mesh.triangulate_face(fi) {
+                let a = mesh.verts[ia] - origin;
+                let b = mesh.verts[ib] - origin;
+                let c = mesh.verts[ic] - origin;
+                vol6 += a.dot(b.cross(c));
+            }
+        }
+        if vol6 > 0.0 {
+            positive += 1;
+        }
+    }
+    positive
+}
+
+/// Like [`lint_part_invariants`], with access to the mesh so closed hollow solids (1 outward
+/// shell + 1 or more inward enclosed cavities) are not falsely flagged as `FLOATING_SHELL`.
+pub fn lint_part_with_mesh(
+    name: &str,
+    mesh: &PolyMesh,
+    inv: &MeshInvariants,
+    total_parts: usize,
+    opts: LintOptions,
+    out: &mut Vec<LintFinding>,
+) {
+    let start = out.len();
+    lint_part_invariants(name, inv, total_parts, opts, out);
+    if inv.is_valid_solid() && inv.components > 1 && count_positive_shells(mesh) <= 1 {
+        let mut i = start;
+        while i < out.len() {
+            if out[i].code == "FLOATING_SHELL" {
+                out.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
 /// Evaluate per-part deterministic craftsmanship checks (zero ML weights, <1 ms).
 pub fn lint_part_invariants(
     name: &str,
@@ -728,18 +780,36 @@ pub fn lint_part_invariants(
     out: &mut Vec<LintFinding>,
 ) {
     if !inv.is_valid_solid() {
-        out.push(LintFinding {
-            severity: LintSeverity::Warn,
-            code: "INVALID_SOLID".into(),
-            part: name.into(),
-            message: format!(
-                "non-manifold/open solid (WT={} CW={} NM={} NMV={} B={})",
+        let detail = if inv.nan_verts > 0 {
+            format!("non-finite vertices (NaN={})", inv.nan_verts)
+        } else if inv.watertight
+            && inv.consistent_winding
+            && inv.non_manifold_edges == 0
+            && inv.non_manifold_verts == 0
+            && inv.boundary_edges == 0
+            && inv.has_negligible_volume()
+        {
+            format!(
+                "zero or negligible volume (vol={:.3e}, compactness={:.1e})",
+                inv.signed_volume,
+                inv.compactness()
+            )
+        } else {
+            format!(
+                "non-manifold/open solid (WT={} CW={} NM={} NMV={} B={} NaN={})",
                 inv.watertight,
                 inv.consistent_winding,
                 inv.non_manifold_edges,
                 inv.non_manifold_verts,
-                inv.boundary_edges
-            ),
+                inv.boundary_edges,
+                inv.nan_verts
+            )
+        };
+        out.push(LintFinding {
+            severity: LintSeverity::Warn,
+            code: "INVALID_SOLID".into(),
+            part: name.into(),
+            message: detail,
         });
         return;
     }

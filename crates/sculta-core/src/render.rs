@@ -764,150 +764,6 @@ fn project_view_bounds(verts: &[Vec3], cam: &OrthoCam) -> (f64, f64, f64, f64, f
 
 type ViewSpec<'a> = (&'a str, OrthoCam, (i32, i32, i32, i32));
 
-#[cfg(test)]
-mod look_at_camera_tests {
-    use super::*;
-    use crate::primitives::make_box;
-
-    fn camera() -> Camera {
-        Camera { eye: [0., -5., 0.], target: [0.; 3], up: [0., 0., 1.],
-            width: 200, height: 100, ortho_height: Some(4.), fov_y_degrees: None }
-    }
-
-    #[test]
-    fn rectangular_camera_uses_vertical_span_or_vertical_fov() {
-        let mut mesh = make_box(0.5, 0.5, 0.5, 0);
-        for p in &mut mesh.verts { p.x += 1.0; }
-        let mut c = camera();
-        for (perspective, expected_x) in [(false, 125), (true, 110)] {
-            if perspective { c.ortho_height = None; c.fov_y_degrees = Some(90.); }
-            let png = render_camera_png_bytes(&mesh, &c).unwrap();
-            assert_eq!(&png[16..24], &[0, 0, 0, 200, 0, 0, 0, 100]);
-            RENDER_POOL.with(|pool| {
-                let fb = pool.borrow();
-                assert!(fb.zbuf[50 * fb.w + expected_x] < 2.);
-                assert_eq!(fb.zbuf[50 * fb.w + 100], 2.);
-            });
-        }
-        c.ortho_height = Some(4.);
-        assert!(render_camera_png_bytes(&mesh, &c).is_err());
-    }
-
-    #[test]
-    fn free_camera_clips_geometry_behind_the_eye() {
-        let mesh = make_box(2., 2., 2., 0);
-        let mut c = camera();
-        c.eye = [0., 0., 0.];
-        c.target = [0., 1., 0.];
-        c.ortho_height = None;
-        c.fov_y_degrees = Some(60.);
-        let frame = Frame::new(&c, &mesh).unwrap();
-        let cut = frame.clip(&mesh).unwrap();
-        assert!(!cut.faces.is_empty());
-        assert!(cut.verts.iter().all(|&p| frame.distance(p) >= frame.near - 1e-12));
-        c.eye = [0., 4., 0.];
-        c.target = [0., 5., 0.];
-        render_camera_png_bytes(&mesh, &c).unwrap();
-        RENDER_POOL.with(|p| assert!(p.borrow().zbuf.iter().all(|&d| d == 2.)));
-    }
-
-    #[test]
-    fn iso_places_the_positive_x_marker_on_the_right() {
-        // Looking from (+X, -Y, +Z), +X projects to the right.
-        // Render unlike boxes so a horizontal reflection changes the result.
-        let mut mesh = make_box(1.0, 1.0, 1.0, 0);
-        let mut marker = make_box(0.3, 0.3, 0.3, 0);
-        for p in &mut marker.verts {
-            p.x += 3.0;
-        }
-        mesh.append_mesh(&marker);
-        render_view_png_bytes(&mesh, 256, "iso").unwrap();
-        RENDER_POOL.with(|pool| {
-            let fb = pool.borrow();
-            let mut count = [0; 2];
-            for (i, &depth) in fb.zbuf.iter().enumerate() {
-                if depth < 2.0 {
-                    count[(i % fb.w >= fb.w / 2) as usize] += 1;
-                }
-            }
-            assert!(count[1] > 100 && count[0] > 4 * count[1], "{count:?}");
-        });
-    }
-
-    #[test]
-    fn simd_ssao_matches_scalar_reference_bit_for_bit() {
-        let mut mesh = crate::primitives::make_sphere(1.0, 24, 16, 0);
-        let bar = make_box(2.4, 0.4, 0.4, 1);
-        mesh.append_mesh(&bar);
-        render_quad_png_bytes(&mesh, 256).unwrap();
-
-        let (w, h, zbuf, base_rgb) = RENDER_POOL.with(|pool| {
-            let fb = pool.borrow();
-            (fb.w, fb.h, fb.zbuf.clone(), vec![180u8; fb.rgb.len()])
-        });
-        let mut fb_simd = Framebuffer {
-            w,
-            h,
-            rgb: base_rgb.clone(),
-            zbuf: zbuf.clone(),
-        };
-        let mut fb_scalar = Framebuffer {
-            w,
-            h,
-            rgb: base_rgb,
-            zbuf,
-        };
-        let vp = (0, 0, w as i32, h as i32);
-        apply_ssao_and_silhouettes(&mut fb_simd, vp);
-
-        // Scalar reference pass across the entire viewport
-        for y in 1..(h - 1) {
-            let prev = &fb_scalar.zbuf[(y - 1) * w..y * w];
-            let cur = &fb_scalar.zbuf[y * w..(y + 1) * w];
-            let next = &fb_scalar.zbuf[(y + 1) * w..(y + 2) * w];
-            let rgb_row = &mut fb_scalar.rgb[y * w * 3..(y + 1) * w * 3];
-            for x in 1..(w - 1) {
-                let z = cur[x];
-                if z > 1.5 {
-                    continue;
-                }
-                let ns = [
-                    cur[x - 1],
-                    cur[x + 1],
-                    prev[x],
-                    next[x],
-                    prev[x - 1],
-                    prev[x + 1],
-                    next[x - 1],
-                    next[x + 1],
-                ];
-                let max_n = ns.into_iter().fold(f32::NEG_INFINITY, f32::max);
-                let min_n = ns.into_iter().fold(f32::INFINITY, f32::min);
-                let max_dz = z - min_n;
-                let ci = x * 3;
-                if max_n > 1.5 || max_dz > 0.045 {
-                    rgb_row[ci] = ((rgb_row[ci] as u16 * 3 + 150) >> 3) as u8;
-                    rgb_row[ci + 1] = ((rgb_row[ci + 1] as u16 * 3 + 190) >> 3) as u8;
-                    rgb_row[ci + 2] = ((rgb_row[ci + 2] as u16 * 3 + 260) >> 3) as u8;
-                } else if max_dz > 0.0025 {
-                    let mut occl = 0.0f32;
-                    for nz in ns {
-                        let dz = z - nz;
-                        if dz > 0.0025 {
-                            occl += dz;
-                        }
-                    }
-                    let factor = 1.0 - (occl * 2.8).min(0.32);
-                    rgb_row[ci] = (rgb_row[ci] as f32 * factor) as u8;
-                    rgb_row[ci + 1] = (rgb_row[ci + 1] as f32 * factor) as u8;
-                    rgb_row[ci + 2] = (rgb_row[ci + 2] as f32 * factor) as u8;
-                }
-            }
-        }
-        assert_eq!(fb_simd.rgb, fb_scalar.rgb);
-    }
-}
-
 fn render_views_to_png(
     mesh: &PolyMesh,
     size: usize,
@@ -1192,7 +1048,7 @@ fn render_framebuffer(
                     );
                 } else {
                     let n = t.face_n * flip;
-                    let ndotk = n.dot(key_dir).abs();
+                    let ndotk = n.dot(key_dir).max(0.0);
                     let ndotf = n.dot(fill_dir).max(0.0);
                     let hemi = 0.5 + 0.5 * n.z;
                     let lum = (0.24 + 0.16 * hemi + 0.52 * ndotk + 0.18 * ndotf) as f32;
@@ -2067,9 +1923,76 @@ fn crc32(tag: &[u8; 4], data: &[u8]) -> u32 {
 }
 
 #[cfg(test)]
-mod camera_tests {
+mod look_at_camera_tests {
     use super::*;
     use crate::primitives::make_box;
+
+    fn camera() -> Camera {
+        Camera { eye: [0., -5., 0.], target: [0.; 3], up: [0., 0., 1.],
+            width: 200, height: 100, ortho_height: Some(4.), fov_y_degrees: None }
+    }
+
+    #[test]
+    fn rectangular_camera_uses_vertical_span_or_vertical_fov() {
+        let mut mesh = make_box(0.5, 0.5, 0.5, 0);
+        for p in &mut mesh.verts { p.x += 1.0; }
+        let mut c = camera();
+        for (perspective, expected_x) in [(false, 125), (true, 110)] {
+            if perspective { c.ortho_height = None; c.fov_y_degrees = Some(90.); }
+            let png = render_camera_png_bytes(&mesh, &c).unwrap();
+            assert_eq!(&png[16..24], &[0, 0, 0, 200, 0, 0, 0, 100]);
+            RENDER_POOL.with(|pool| {
+                let fb = pool.borrow();
+                assert!(fb.zbuf[50 * fb.w + expected_x] < 2.);
+                assert_eq!(fb.zbuf[50 * fb.w + 100], 2.);
+            });
+        }
+        c.ortho_height = Some(4.);
+        assert!(render_camera_png_bytes(&mesh, &c).is_err());
+    }
+
+    #[test]
+    fn free_camera_clips_geometry_behind_the_eye() {
+        let mesh = make_box(2., 2., 2., 0);
+        let mut c = camera();
+        c.eye = [0., 0., 0.];
+        c.target = [0., 1., 0.];
+        c.ortho_height = None;
+        c.fov_y_degrees = Some(60.);
+        let frame = Frame::new(&c, &mesh).unwrap();
+        let cut = frame.clip(&mesh).unwrap();
+        assert!(!cut.faces.is_empty());
+        assert!(cut.verts.iter().all(|&p| frame.distance(p) >= frame.near - 1e-12));
+        c.eye = [0., 4., 0.];
+        c.target = [0., 5., 0.];
+        render_camera_png_bytes(&mesh, &c).unwrap();
+        RENDER_POOL.with(|p| assert!(p.borrow().zbuf.iter().all(|&d| d == 2.)));
+    }
+
+    #[test]
+    fn free_camera_clip_preserves_and_interpolates_vertex_colors() {
+        let base = make_box(2.0, 2.0, 2.0, 1);
+        let params = crate::ops::VColorParams {
+            low: Some([1.0, 0.0, 0.0, 1.0]),
+            high: Some([0.0, 0.0, 1.0, 1.0]),
+            axis: 1,
+            ..Default::default()
+        };
+        let colored = crate::ops::op_vcolor(&base, &params).unwrap();
+        assert!(colored.faces.iter().all(|f| f.colors.len() == f.verts.len()));
+
+        let mut c = camera();
+        c.eye = [0., 0., 0.];
+        c.target = [0., 1., 0.];
+        c.ortho_height = None;
+        c.fov_y_degrees = Some(60.);
+        let frame = Frame::new(&c, &colored).unwrap();
+        let cut = frame.clip(&colored).unwrap();
+        assert!(!cut.faces.is_empty());
+        for f in &cut.faces {
+            assert_eq!(f.colors.len(), f.verts.len(), "clipped face lost vertex colors");
+        }
+    }
 
     #[test]
     fn iso_places_the_positive_x_marker_on_the_right() {

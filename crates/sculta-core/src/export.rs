@@ -404,8 +404,13 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                         grp.slots[pos] = id;
                         grp.keys.push(key);
                         for (k, &coord) in p.iter().enumerate() {
-                            grp.bmin[k] = grp.bmin[k].min(coord);
-                            grp.bmax[k] = grp.bmax[k].max(coord);
+                            if !coord.is_finite() {
+                                grp.bmin[k] = f32::NAN;
+                                grp.bmax[k] = f32::NAN;
+                            } else if !grp.bmin[k].is_nan() {
+                                grp.bmin[k] = grp.bmin[k].min(coord);
+                                grp.bmax[k] = grp.bmax[k].max(coord);
+                            }
                         }
                         grp.positions.push(p);
                         grp.normals.push(n);
@@ -549,6 +554,9 @@ pub(crate) fn write_named_glb_bytes(
             bviews_json.push(',');
             accs_json.push(',');
             prims_json.push(',');
+        }
+        if !p.bmin.iter().chain(&p.bmax).all(|v| v.is_finite()) {
+            return Err("mesh contains non-finite vertex coordinates".into());
         }
         let pos_bv = bv_idx;
         let pos_acc = acc_idx;
@@ -792,6 +800,9 @@ pub fn write_scene_glb_bytes_with_options(
 
         let mut prims: Vec<serde_json::Value> = Vec::with_capacity(packed.len());
         for p in &packed {
+            if !p.bmin.iter().chain(&p.bmax).all(|v| v.is_finite()) {
+                return Err("mesh contains non-finite vertex coordinates".into());
+            }
             while (bin.len() & 3) != 0 { bin.push(0); }
             let pos_off = bin.len();
             for v in &p.positions { for c in v { bin.extend_from_slice(&c.to_le_bytes()); } }
@@ -1033,17 +1044,25 @@ pub fn write_scene_glb_bytes_with_options(
                     by_group.entry(instances[ii].group).or_default().push(ii);
                 }
 
-                let world_centers: Vec<[f64; 3]> = instances
-                    .iter()
-                    .map(|it| {
-                        let c = it.trs.apply_point(proto_center);
-                        [c.x, c.y, c.z]
-                    })
-                    .collect();
+                let mut cluster_centers: Vec<[f64; 3]> = Vec::new();
+                let mut cluster_local: HashMap<usize, usize> = HashMap::new();
+                if strat == ScenePackStrategy::GpuInstanceSpatialCells {
+                    cluster_centers.reserve(cluster.len());
+                    cluster_local.reserve(cluster.len());
+                    for (local_i, &ii) in cluster.iter().enumerate() {
+                        let c = instances[ii].trs.apply_point(proto_center);
+                        cluster_centers.push([c.x, c.y, c.z]);
+                        cluster_local.insert(ii, local_i);
+                    }
+                }
 
                 for (grp_opt, grp_idxs) in by_group {
                     let batches = if strat == ScenePackStrategy::GpuInstanceSpatialCells {
-                        partition_spatial_cells(&world_centers, &grp_idxs)
+                        let local_idxs: Vec<usize> = grp_idxs.iter().map(|ii| cluster_local[ii]).collect();
+                        partition_spatial_cells(&cluster_centers, &local_idxs)
+                            .into_iter()
+                            .map(|cell| cell.into_iter().map(|li| cluster[li]).collect::<Vec<_>>())
+                            .collect()
                     } else {
                         vec![grp_idxs]
                     };
@@ -2067,8 +2086,9 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
             s.push_str(&format!(
                 "#{p_sdr}=SHAPE_DEFINITION_REPRESENTATION(#{pds_id},#{p_rep});\n"
             ));
+            // ISO 10303-43 WR1: transform_item_1 belongs to rep_1 (#p_rep) and transform_item_2 to rep_2 (#root_rep).
             s.push_str(&format!(
-                "#{idt_id}=ITEM_DEFINED_TRANSFORMATION('','',#{root_ax},#{p_ax});\n"
+                "#{idt_id}=ITEM_DEFINED_TRANSFORMATION('','',#{p_ax},#{root_ax});\n"
             ));
             s.push_str(&format!(
                 "#{srr_id}=(REPRESENTATION_RELATIONSHIP('','',#{p_rep},#{root_rep})REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{idt_id})SHAPE_REPRESENTATION_RELATIONSHIP());\n"

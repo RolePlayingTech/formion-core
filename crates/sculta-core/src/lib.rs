@@ -46,5 +46,5 @@ pub use invariants::{LintFinding, LintOptions, LintProfile, LintReport, LintSeve
 pub use mesh::{Face, LineageId, Material, Pivot, PolyMesh, Tag};
 pub use scene::{Observation, Scene, SceneError};
 pub use selector::{EdgeSelector, FaceSelector};
-pub use spatial::{ClearanceReport, ContactKind, PartContact, SectionReport};
+pub use spatial::{ClearanceReport, ContactKind, PartContact, SectionReport, SweepClearanceReport};
 pub use units::Unit;

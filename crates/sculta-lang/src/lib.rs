@@ -168,7 +168,7 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst)"#;
+Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) assert(assert,grounded,connected,swing_clear,slide_clear)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -188,6 +188,14 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "load" | "import" => Some("load(\"path.glb|obj|stl\", yup=)"),
         "group" => Some("group(\"parent/child\") or group(\"parent/child\", [\"a\", \"b\"])"),
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
+        "grounded" => Some("grounded(part, z=0.0, tol=1e-4)"),
+        "connected" => Some("connected([\"a\", \"b\"], tol=1e-4) or connected(tol=1e-4)"),
+        "intersects" => Some("intersects(a, b)"),
+        "section_loops" => Some("section_loops(part, z=0.0)"),
+        "section_area" => Some("section_area(part, z=0.0)"),
+        "volume" => Some("volume(part)"),
+        "swing_clear" => Some("swing_clear(part, obstacle, origin=(0,0,0), axis=z, deg=90, steps=16, tol=0.0)"),
+        "slide_clear" => Some("slide_clear(part, obstacle, dir=x, dist=10, steps=16, tol=0.0)"),
         _ => None,
     }
 }
@@ -233,7 +241,19 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Pass `scene: true` to MCP `export` (or `--scene` in `sculta eval` / `sculta render` / `sculta draw`) to export ALL named parts & instances together (`.glb`/`.blend` hierarchy, `.obj` `o <name>` groups, multi-`<object>` `.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg` previews). Without `--scene`, only the last-modified part exports.\n\
              - Prefix temporary/helper meshes with `_` (e.g. `_bar = ...`) so they stay local and do not appear in `scene.parts` or `scene: true` exports; remove an existing named part or instance set with `del(\"name\")`."
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, normals, remesh, scene)")),
+        "assert" => Ok(
+            "Sculta-Pipe // Declarative Spatial Assertions & Kinematic Clearance Sweeps:\n\
+             - `assert <bool_expr> [, \"msg\"]` or `assert(<bool_expr> [, \"msg\"])` — transactional contract; on failure reports exact observed/expected/delta + query notes and auto-rolls back the eval.\n\
+             - Comparisons & boolean logic: `==`, `!=`, `<`, `<=`, `>`, `>=`, `and`, `or`, `not`.\n\
+             - `grounded(part, z=0.0, tol=1e-4)` -> bool (checks `|bbox.min.z - z| <= tol`)\n\
+             - `connected([\"a\",\"b\"]|[a,b], tol=1e-4)` or `connected(tol=1e-4)` -> bool (single connected contact component across active parts)\n\
+             - `intersects(a, b)` -> bool (true only on volumetric interpenetration; false on flush mating contact)\n\
+             - `clearance(a, b)` -> min surface distance (`0.0` if touching/intersecting)\n\
+             - `section_loops(part, z=0.0)` / `section_area(part, z=0.0)` / `volume(part)` -> scalar cross-section & signed volume queries\n\
+             - `swing_clear(part, obstacle, origin=(0,0,0), axis=z, deg=90, steps=16, tol=0.0)` -> min clearance across revolute sweep (`-1` on collision, `0` flush, `>0` clear; defaults `origin` to `part`'s `| pivot(...)` when set)\n\
+             - `slide_clear(part, obstacle, dir=x, dist=10, steps=16, tol=0.0)` -> min clearance across prismatic slide sweep (`-1` on collision)"
+        ),
+        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, normals, remesh, scene, assert)")),
     }
 }
 

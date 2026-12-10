@@ -438,27 +438,34 @@ pub fn clearance(a: &PolyMesh, b: &PolyMesh) -> ClearanceReport {
     let scale = bba.size().len().max(bbb.size().len()).max(1e-12);
     let contact_eps = 1e-12 * scale;
     let contact_eps2 = contact_eps * contact_eps;
+    let touching = d2 < contact_eps2;
     let ov_x = bba.max.x.min(bbb.max.x) - bba.min.x.max(bbb.min.x);
     let ov_y = bba.max.y.min(bbb.max.y) - bba.min.y.max(bbb.min.y);
     let ov_z = bba.max.z.min(bbb.max.z) - bba.min.z.max(bbb.min.z);
-    let flush_eps = 1e-4 * scale;
+    let sa = bba.size();
+    let sb = bbb.size();
+    let min_span = [sa.x, sa.y, sa.z, sb.x, sb.y, sb.z]
+        .into_iter()
+        .filter(|&v| v > 1e-12)
+        .fold(scale, f64::min);
+    let flush_eps = (1e-4 * min_span).min(1e-4 * scale);
     let aabb_strictly_overlaps = ov_x > flush_eps && ov_y > flush_eps && ov_z > flush_eps;
-    let contained = d2.is_finite()
-        && aabb_strictly_overlaps
-        && (has_contained_component(a, &tris_b, &bbb) || has_contained_component(b, &tris_a, &bba));
-    let touching = d2 < contact_eps2;
 
-    let (intersecting, flush_contact) = if contained {
-        (true, false)
-    } else if !touching {
-        (false, false)
+    let (intersecting, flush_contact) = if !touching {
+        // With disjoint surfaces, winding containment is exact (no boundary-vertex ambiguity)
+        // and catches fully-embedded thin parts regardless of outer-housing scale.
+        let contained = d2.is_finite()
+            && bba.overlaps(&bbb, 0.0)
+            && (has_contained_component(a, &tris_b, &bbb)
+                || has_contained_component(b, &tris_a, &bba));
+        (contained, false)
     } else if !aabb_strictly_overlaps {
-        // AABBs overlap by <= 1e-4*scale along at least one axis: flush mating contact.
+        // AABBs overlap by <= flush_eps along at least one axis: flush mating contact.
         (false, true)
     } else {
         let bvh_b_ref = bvh_b.unwrap_or_else(|| SpatialBvh::build(&tris_b));
         let bvh_a = SpatialBvh::build(&tris_a);
-        if has_deep_penetration(&tris_a, &tris_b, &bvh_a, &bvh_b_ref, &bba, &bbb, scale) {
+        if has_deep_penetration(&tris_a, &tris_b, &bvh_a, &bvh_b_ref, &bba, &bbb, min_span) {
             (true, false)
         } else {
             (false, true)
@@ -547,10 +554,10 @@ fn has_deep_penetration(
     bvh_b: &SpatialBvh,
     bba: &Aabb,
     bbb: &Aabb,
-    scale: f64,
+    min_span: f64,
 ) -> bool {
-    let eps = (1e-4 * scale).max(1e-9);
-    let nudge = (2e-4 * scale).max(1e-7);
+    let eps = (1e-4 * min_span).max(1e-9);
+    let nudge = (2e-4 * min_span).max(1e-7).min(0.25 * min_span);
     let min_clear_sq = (eps * 0.25) * (eps * 0.25);
     let is_strictly_inside = |p: Vec3, dst: &[FastTri], dst_bvh: &SpatialBvh, dst_bb: &Aabb| -> bool {
         if !dst_bb.overlaps(&Aabb { min: p, max: p }, 0.0) || !point_inside_tris(dst, p) {
@@ -583,8 +590,15 @@ fn has_deep_penetration(
             }
         }
     }
-    // 2. Check whether any inward-nudged face centroid of A is strictly inside B (catches full containment).
-    let check_centroids = |src: &[FastTri], dst: &[FastTri], dst_bvh: &SpatialBvh, dst_bb: &Aabb| -> bool {
+    // 2. Check whether any inward-nudged face centroid of `src` lies strictly inside BOTH `src`
+    // and `dst` (catches full containment while preventing thin-shim overshoot into a flush neighbor).
+    let check_centroids = |src: &[FastTri],
+                           src_bvh: &SpatialBvh,
+                           src_bb: &Aabb,
+                           dst: &[FastTri],
+                           dst_bvh: &SpatialBvh,
+                           dst_bb: &Aabb|
+     -> bool {
         for t in src {
             if aabb_dist_sq(&t.aabb, dst_bb) > 0.0 {
                 continue;
@@ -596,13 +610,16 @@ fn has_deep_penetration(
                 continue;
             }
             let p_in = c - n * (nudge / nl);
-            if is_strictly_inside(p_in, dst, dst_bvh, dst_bb) {
+            if is_strictly_inside(p_in, dst, dst_bvh, dst_bb)
+                && is_strictly_inside(p_in, src, src_bvh, src_bb)
+            {
                 return true;
             }
         }
         false
     };
-    check_centroids(tris_a, tris_b, bvh_b, bbb) || check_centroids(tris_b, tris_a, bvh_a, bba)
+    check_centroids(tris_a, bvh_a, bba, tris_b, bvh_b, bbb)
+        || check_centroids(tris_b, bvh_b, bbb, tris_a, bvh_a, bba)
 }
 
 /// Classify pairwise contact between `a` and `b` using scale-invariant grazing ratio
@@ -623,7 +640,7 @@ pub fn classify_contact(
     union_bb.include(bbb.min);
     union_bb.include(bbb.max);
     let scale = union_bb.size().len().max(1e-9);
-    let grazing_max = abs_tolerance.map_or(grazing_ratio * scale, |t| t.max(1e-12));
+    let grazing_max = abs_tolerance.map_or((grazing_ratio * scale).max(1e-12), |t| t.max(1e-12));
 
     // Fast AABB lower bound reject
     let bb_d2 = aabb_dist_sq(&bba, &bbb);
@@ -641,13 +658,17 @@ pub fn classify_contact(
     };
     let (d2, _, _) = closest_surfaces_with_bvh(&tris_a, &tris_b, bvh_b.as_ref(), &bbb);
     let cscale = bba.size().len().max(bbb.size().len()).max(1e-12);
-    let contact_eps = (1e-5 * cscale).min(1e-5);
-    let intersecting = d2 < contact_eps * contact_eps
-        || (d2.is_finite()
-            && bba.overlaps(&bbb, 0.0)
-            && (has_contained_component(a, &tris_b, &bbb) || has_contained_component(b, &tris_a, &bba)));
+    let contact_eps = (1e-5 * cscale).min(1e-5).min(grazing_max * 0.25);
+    let touching = d2 < contact_eps * contact_eps;
 
-    if !intersecting {
+    if !touching {
+        if d2.is_finite()
+            && bba.overlaps(&bbb, 0.0)
+            && (has_contained_component(a, &tris_b, &bbb)
+                || has_contained_component(b, &tris_a, &bba))
+        {
+            return (ContactKind::Intersecting, 0.0);
+        }
         let min_dist = d2.sqrt();
         if min_dist > 0.0 && min_dist < grazing_max {
             return (ContactKind::NearGap, min_dist);
@@ -656,11 +677,17 @@ pub fn classify_contact(
     }
 
     // Disambiguate flush mating contact vs volumetric interpenetration:
-    // if AABBs overlap by <= 1e-4*scale along any axis, the parts only touch along a plane.
+    // use the smaller part's minimum axis extent so thin embedded plates are not misclassified.
     let ov_x = bba.max.x.min(bbb.max.x) - bba.min.x.max(bbb.min.x);
     let ov_y = bba.max.y.min(bbb.max.y) - bba.min.y.max(bbb.min.y);
     let ov_z = bba.max.z.min(bbb.max.z) - bba.min.z.max(bbb.min.z);
-    let flush_eps = 1e-4 * scale;
+    let sa = bba.size();
+    let sb = bbb.size();
+    let min_span = [sa.x, sa.y, sa.z, sb.x, sb.y, sb.z]
+        .into_iter()
+        .filter(|&v| v > 1e-12)
+        .fold(scale, f64::min);
+    let flush_eps = (1e-4 * min_span).min(1e-4 * scale);
     if ov_x <= flush_eps || ov_y <= flush_eps || ov_z <= flush_eps {
         return (ContactKind::FlushContact, 0.0);
     }
@@ -672,6 +699,339 @@ pub fn classify_contact(
     } else {
         (ContactKind::FlushContact, 0.0)
     }
+}
+
+/// Result of a stateless kinematic clearance sweep (`swing_clearance` or `slide_clearance`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SweepClearanceReport {
+    /// `true` iff no sampled pose along the motion path has volumetric interpenetration.
+    pub clear: bool,
+    /// Minimum surface clearance across all sampled poses (`0.0` for flush contact, `< 0.0` on volumetric collision).
+    pub min_clearance: f64,
+    /// Motion parameter (degrees for swing, model units for slide) where the minimum/collision occurred.
+    pub worst_param: f64,
+    /// Witness point (midpoint of closest surface pair) at `worst_param`.
+    pub witness_point: [f64; 3],
+    /// Number of discrete poses evaluated (always includes exact endpoints and overtravel when `tol > 0`).
+    pub steps_evaluated: usize,
+}
+
+impl SweepClearanceReport {
+    pub fn summary(&self, kind: &str, part: &str, obstacle: &str, unit_label: &str) -> String {
+        if !self.clear {
+            format!(
+                "{kind}({part}, {obstacle}): COLLISION at {:.2}{unit_label} hit=[{:.3},{:.3},{:.3}] (steps={})",
+                self.worst_param,
+                self.witness_point[0],
+                self.witness_point[1],
+                self.witness_point[2],
+                self.steps_evaluated
+            )
+        } else {
+            format!(
+                "{kind}({part}, {obstacle}): CLEAR min_dist={:.4} at {:.2}{unit_label} (steps={})",
+                self.min_clearance, self.worst_param, self.steps_evaluated
+            )
+        }
+    }
+}
+
+/// Rotate point `p` around axis `(origin, unit_axis)` by `angle_rad` (Rodrigues' formula).
+#[inline]
+pub fn rotate_around_axis(p: Vec3, origin: Vec3, unit_axis: Vec3, angle_rad: f64) -> Vec3 {
+    let v = p - origin;
+    let (s, c) = angle_rad.sin_cos();
+    let k_dot_v = unit_axis.dot(v);
+    let k_cross_v = unit_axis.cross(v);
+    origin + v * c + k_cross_v * s + unit_axis * (k_dot_v * (1.0 - c))
+}
+
+fn sample_sweep_params(target: f64, steps: usize, tol: f64) -> Vec<f64> {
+    let n = steps.clamp(2, 256);
+    let mut params = Vec::with_capacity(n + 2);
+    for i in 0..=n {
+        let t = (i as f64) / (n as f64);
+        params.push(target * t);
+    }
+    if tol > 0.0 {
+        let sign = if target < 0.0 { -1.0 } else { 1.0 };
+        params.push(target + sign * tol);
+    }
+    params
+}
+
+/// Evaluate exact clearance of a pre-transformed pose against a pre-built obstacle BVH.
+fn clearance_against_prepared(
+    pose: &PolyMesh,
+    obstacle: &PolyMesh,
+    tris_b: &[FastTri],
+    bvh_b: Option<&SpatialBvh>,
+    bbb: &Aabb,
+) -> ClearanceReport {
+    let bba = pose.aabb();
+    let gap = [
+        (bba.min.x - bbb.max.x).max(bbb.min.x - bba.max.x),
+        (bba.min.y - bbb.max.y).max(bbb.min.y - bba.max.y),
+        (bba.min.z - bbb.max.z).max(bbb.min.z - bba.max.z),
+    ];
+    let tris_a = mesh_tris(pose);
+    let (d2, pa, pb) = closest_surfaces_with_bvh(&tris_a, tris_b, bvh_b, bbb);
+    let scale = bba.size().len().max(bbb.size().len()).max(1e-12);
+    let contact_eps = 1e-12 * scale;
+    let touching = d2 < contact_eps * contact_eps;
+    let ov_x = bba.max.x.min(bbb.max.x) - bba.min.x.max(bbb.min.x);
+    let ov_y = bba.max.y.min(bbb.max.y) - bba.min.y.max(bbb.min.y);
+    let ov_z = bba.max.z.min(bbb.max.z) - bba.min.z.max(bbb.min.z);
+    let sa = bba.size();
+    let sb = bbb.size();
+    let min_span = [sa.x, sa.y, sa.z, sb.x, sb.y, sb.z]
+        .into_iter()
+        .filter(|&v| v > 1e-12)
+        .fold(scale, f64::min);
+    let flush_eps = (1e-4 * min_span).min(1e-4 * scale);
+    let aabb_strictly_overlaps = ov_x > flush_eps && ov_y > flush_eps && ov_z > flush_eps;
+
+    let (intersecting, flush_contact) = if !touching {
+        let contained = d2.is_finite()
+            && bba.overlaps(bbb, 0.0)
+            && (has_contained_component(pose, tris_b, bbb)
+                || has_contained_component(obstacle, &tris_a, &bba));
+        (contained, false)
+    } else if !aabb_strictly_overlaps {
+        (false, true)
+    } else {
+        let owned_bvh;
+        let bvh_b_ref = match bvh_b {
+            Some(b) => b,
+            None => {
+                owned_bvh = SpatialBvh::build(tris_b);
+                &owned_bvh
+            }
+        };
+        let bvh_a = SpatialBvh::build(&tris_a);
+        if has_deep_penetration(&tris_a, tris_b, &bvh_a, bvh_b_ref, &bba, bbb, min_span) {
+            (true, false)
+        } else {
+            (false, true)
+        }
+    };
+
+    ClearanceReport {
+        min_distance: if intersecting || flush_contact { 0.0 } else { d2.sqrt() },
+        intersecting,
+        flush_contact,
+        closest_a: pa.to_array(),
+        closest_b: pb.to_array(),
+        aabb_gap: gap,
+    }
+}
+
+/// Stateless revolute articulation clearance sweep: rotates `part` around `(origin, axis)` from
+/// `0` to `deg` (plus overtravel `tol` degrees when `tol > 0`), always evaluating exact endpoints.
+pub fn swing_clearance(
+    part: &PolyMesh,
+    obstacle: &PolyMesh,
+    origin: Vec3,
+    axis: Vec3,
+    deg: f64,
+    steps: usize,
+    tol: f64,
+) -> Result<SweepClearanceReport, String> {
+    if !origin.is_finite() || !axis.is_finite() || axis.len_sq() <= 1e-18 {
+        return Err("swing_clear requires finite origin and non-zero axis".into());
+    }
+    if !deg.is_finite() || !tol.is_finite() || tol < 0.0 {
+        return Err("swing_clear requires finite deg and non-negative tol".into());
+    }
+    if part.faces.is_empty() || obstacle.faces.is_empty() {
+        return Err("swing_clear requires non-empty meshes".into());
+    }
+    if !part.verts.iter().all(|v| v.is_finite()) || !obstacle.verts.iter().all(|v| v.is_finite()) {
+        return Err("swing_clear requires meshes with finite vertices".into());
+    }
+    let unit_axis = axis.normalized();
+    let tris_b = mesh_tris(obstacle);
+    if tris_b.is_empty() || mesh_tris(part).is_empty() {
+        return Err("swing_clear requires meshes with valid triangles".into());
+    }
+    let bbb = obstacle.aabb();
+    let bvh_b = if tris_b.len() > 24 {
+        Some(SpatialBvh::build(&tris_b))
+    } else {
+        None
+    };
+
+    let params = sample_sweep_params(deg, steps, tol);
+    let mut pose = part.clone();
+    let mut min_clear = f64::INFINITY;
+    let mut worst_param = 0.0;
+    let mut witness = [0.0; 3];
+
+    for (idx, &ang_deg) in params.iter().enumerate() {
+        let rad = ang_deg.to_radians();
+        for (dst, &src) in pose.verts.iter_mut().zip(&part.verts) {
+            *dst = rotate_around_axis(src, origin, unit_axis, rad);
+        }
+        let rep = clearance_against_prepared(&pose, obstacle, &tris_b, bvh_b.as_ref(), &bbb);
+        let mid = [
+            0.5 * (rep.closest_a[0] + rep.closest_b[0]),
+            0.5 * (rep.closest_a[1] + rep.closest_b[1]),
+            0.5 * (rep.closest_a[2] + rep.closest_b[2]),
+        ];
+        if rep.intersecting {
+            return Ok(SweepClearanceReport {
+                clear: false,
+                min_clearance: -1.0,
+                worst_param: ang_deg,
+                witness_point: mid,
+                steps_evaluated: idx + 1,
+            });
+        }
+        if rep.min_distance < min_clear {
+            min_clear = rep.min_distance;
+            worst_param = ang_deg;
+            witness = mid;
+        }
+    }
+
+    Ok(SweepClearanceReport {
+        clear: true,
+        min_clearance: min_clear,
+        worst_param,
+        witness_point: witness,
+        steps_evaluated: params.len(),
+    })
+}
+
+/// Stateless prismatic articulation clearance sweep: translates `part` along `dir` from
+/// `0` to `dist` (plus overtravel `tol` when `tol > 0`), always evaluating exact endpoints.
+pub fn slide_clearance(
+    part: &PolyMesh,
+    obstacle: &PolyMesh,
+    dir: Vec3,
+    dist: f64,
+    steps: usize,
+    tol: f64,
+) -> Result<SweepClearanceReport, String> {
+    if !dir.is_finite() || dir.len_sq() <= 1e-18 {
+        return Err("slide_clear requires finite non-zero direction".into());
+    }
+    if !dist.is_finite() || !tol.is_finite() || tol < 0.0 {
+        return Err("slide_clear requires finite dist and non-negative tol".into());
+    }
+    if part.faces.is_empty() || obstacle.faces.is_empty() {
+        return Err("slide_clear requires non-empty meshes".into());
+    }
+    if !part.verts.iter().all(|v| v.is_finite()) || !obstacle.verts.iter().all(|v| v.is_finite()) {
+        return Err("slide_clear requires meshes with finite vertices".into());
+    }
+    let unit_dir = dir.normalized();
+    let tris_b = mesh_tris(obstacle);
+    if tris_b.is_empty() || mesh_tris(part).is_empty() {
+        return Err("slide_clear requires meshes with valid triangles".into());
+    }
+    let bbb = obstacle.aabb();
+    let bvh_b = if tris_b.len() > 24 {
+        Some(SpatialBvh::build(&tris_b))
+    } else {
+        None
+    };
+
+    let params = sample_sweep_params(dist, steps, tol);
+    let mut pose = part.clone();
+    let mut min_clear = f64::INFINITY;
+    let mut worst_param = 0.0;
+    let mut witness = [0.0; 3];
+
+    for (idx, &d) in params.iter().enumerate() {
+        let delta = unit_dir * d;
+        for (dst, &src) in pose.verts.iter_mut().zip(&part.verts) {
+            *dst = src + delta;
+        }
+        let rep = clearance_against_prepared(&pose, obstacle, &tris_b, bvh_b.as_ref(), &bbb);
+        let mid = [
+            0.5 * (rep.closest_a[0] + rep.closest_b[0]),
+            0.5 * (rep.closest_a[1] + rep.closest_b[1]),
+            0.5 * (rep.closest_a[2] + rep.closest_b[2]),
+        ];
+        if rep.intersecting {
+            return Ok(SweepClearanceReport {
+                clear: false,
+                min_clearance: -1.0,
+                worst_param: d,
+                witness_point: mid,
+                steps_evaluated: idx + 1,
+            });
+        }
+        if rep.min_distance < min_clear {
+            min_clear = rep.min_distance;
+            worst_param = d;
+            witness = mid;
+        }
+    }
+
+    Ok(SweepClearanceReport {
+        clear: true,
+        min_clearance: min_clear,
+        worst_param,
+        witness_point: witness,
+        steps_evaluated: params.len(),
+    })
+}
+
+/// Check whether a set of named meshes forms a single connected contact graph
+/// (edges connect parts with `FlushContact`, `Intersecting`, or gap `<= tol`).
+/// Returns `(is_connected, groups)` where `groups` lists the connected components of part names.
+pub fn check_connected(parts: &[(&str, &PolyMesh)], tol: f64) -> (bool, Vec<Vec<String>>) {
+    let n = parts.len();
+    if n <= 1 {
+        let groups = if n == 0 {
+            Vec::new()
+        } else {
+            vec![vec![parts[0].0.to_string()]]
+        };
+        return (true, groups);
+    }
+    let bounds: Vec<Aabb> = parts.iter().map(|(_, m)| m.aabb()).collect();
+    let tol = tol.max(0.0);
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for i in 0..n {
+        if !bounds[i].is_valid() {
+            continue;
+        }
+        for j in (i + 1)..n {
+            if !bounds[j].is_valid() || !bounds[i].overlaps(&bounds[j], tol + 1e-6) {
+                continue;
+            }
+            let rep = clearance(parts[i].1, parts[j].1);
+            if rep.intersecting || rep.flush_contact || rep.min_distance <= tol {
+                adj[i].push(j);
+                adj[j].push(i);
+            }
+        }
+    }
+    let mut visited = vec![false; n];
+    let mut groups: Vec<Vec<String>> = Vec::new();
+    for start in 0..n {
+        if visited[start] {
+            continue;
+        }
+        let mut comp = Vec::new();
+        let mut stack = vec![start];
+        visited[start] = true;
+        while let Some(u) = stack.pop() {
+            comp.push(parts[u].0.to_string());
+            for &v in &adj[u] {
+                if !visited[v] {
+                    visited[v] = true;
+                    stack.push(v);
+                }
+            }
+        }
+        comp.sort();
+        groups.push(comp);
+    }
+    (groups.len() <= 1, groups)
 }
 
 /// Exact 2D horizontal cross-section query at elevation `Z = z`.

@@ -235,8 +235,8 @@ impl Trs {
         !self.has_translation() && !self.has_rotation() && !self.has_scale()
     }
 
-    /// Return a transformed copy of `mesh` with this TRS baked into vertex positions
-    /// (used by software studio PNG rendering and SVG blueprints).
+    /// Return a transformed copy of `mesh` with this TRS baked into vertex positions and
+    /// analytic surfaces (preserving analytic B-Rep STEP export for instanced solids).
     pub fn transform_mesh(&self, mesh: &PolyMesh) -> PolyMesh {
         if self.is_identity() {
             return mesh.clone();
@@ -247,8 +247,50 @@ impl Trs {
         for v in &mut out.verts {
             *v = v.mul_mat3(&l) + t;
         }
+        if !out.surfaces.is_empty() {
+            let s_vec = Vec3::new(self.scale[0], self.scale[1], self.scale[2]);
+            let rot_m = self.rotation_mat3();
+            let has_scale = self.has_scale();
+            let has_rot = self.has_rotation();
+            let has_trans = self.has_translation();
+            let mut valid = Vec::with_capacity(out.surfaces.len());
+            for surf in &mut out.surfaces {
+                let scaled = if has_scale { surf.scaled(s_vec) } else { Some(*surf) };
+                if let Some(mut next) = scaled {
+                    if has_rot {
+                        next = next.rotated_mat3(&rot_m);
+                    }
+                    if has_trans {
+                        next = next.translated(t);
+                    }
+                    *surf = next;
+                    valid.push(true);
+                } else {
+                    valid.push(false);
+                }
+            }
+            if valid.iter().any(|&ok| !ok) {
+                for f in &mut out.faces {
+                    if let Some(sr) = f.surface {
+                        if !valid.get(sr.id as usize).copied().unwrap_or(false) {
+                            f.surface = None;
+                        }
+                    }
+                }
+            }
+        }
+        // Mirror winding when det(scale) < 0 without flipping `SurfaceRef::same_sense`
+        // (`AnalyticSurface::scaled` already preserves outward canonical normals across reflections).
         if self.scale[0] * self.scale[1] * self.scale[2] < 0.0 {
-            out.flip_winding();
+            for f in &mut out.faces {
+                f.verts.reverse();
+                if f.uvs.len() == f.verts.len() {
+                    f.uvs.reverse();
+                }
+                if f.colors.len() == f.verts.len() {
+                    f.colors.reverse();
+                }
+            }
         }
         out
     }

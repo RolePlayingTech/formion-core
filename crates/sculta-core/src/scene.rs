@@ -452,6 +452,10 @@ impl Scene {
         self.query_notes.push(note.into());
     }
 
+    pub fn notes(&self) -> &[String] {
+        &self.query_notes
+    }
+
     pub fn take_notes(&mut self) -> Vec<String> {
         std::mem::take(&mut self.query_notes)
     }
@@ -618,9 +622,35 @@ impl Scene {
             .values()
             .map(|entry| crate::export_opts::prepare_part(&entry.mesh, &self.export_settings))
             .collect();
-        let mut nodes: Vec<SceneExportNode<'_>> = Vec::with_capacity(
-            self.parts.len() + self.instances.values().map(Vec::len).sum::<usize>(),
-        );
+        // Propagate scene-wide default smoothing to `inst(...)` prototypes that did not override it,
+        // deduplicated by prototype `Arc` pointer so shared prototypes stay shared in glTF.
+        let mut inst_proto_cache: std::collections::HashMap<usize, Arc<PolyMesh>> =
+            std::collections::HashMap::new();
+        let mut prepared_insts: Vec<(&SceneInstance, Arc<PolyMesh>)> = Vec::new();
+        for inst_list in self.instances.values() {
+            for inst in inst_list {
+                let (eff_deg, eff_weighted) =
+                    crate::export_opts::effective_smoothing(&inst.mesh, &self.export_settings);
+                let own = (
+                    inst.mesh.smooth_angle_deg.filter(|a| *a > 0.0),
+                    inst.mesh.weighted_normals,
+                );
+                let mesh_arc = if own != (eff_deg, eff_weighted) {
+                    let ptr = Arc::as_ptr(&inst.mesh) as usize;
+                    Arc::clone(inst_proto_cache.entry(ptr).or_insert_with(|| {
+                        let mut m = (*inst.mesh).clone();
+                        m.smooth_angle_deg = eff_deg;
+                        m.weighted_normals = eff_weighted;
+                        Arc::new(m)
+                    }))
+                } else {
+                    Arc::clone(&inst.mesh)
+                };
+                prepared_insts.push((inst, mesh_arc));
+            }
+        }
+        let mut nodes: Vec<SceneExportNode<'_>> =
+            Vec::with_capacity(self.parts.len() + prepared_insts.len());
         for (name, (mesh, pivot)) in self.parts.keys().zip(&prepared) {
             nodes.push(SceneExportNode {
                 name: name.as_str(),
@@ -629,15 +659,13 @@ impl Scene {
                 trs: Trs::from_translation(*pivot),
             });
         }
-        for inst_list in self.instances.values() {
-            for inst in inst_list {
-                nodes.push(SceneExportNode {
-                    name: inst.name.as_str(),
-                    group: inst.group.as_deref(),
-                    mesh: &inst.mesh,
-                    trs: inst.trs,
-                });
-            }
+        for (inst, mesh_arc) in &prepared_insts {
+            nodes.push(SceneExportNode {
+                name: inst.name.as_str(),
+                group: inst.group.as_deref(),
+                mesh: mesh_arc,
+                trs: inst.trs,
+            });
         }
         // Deduplication re-derives each node's transform from a shared prototype, which would move
         // the node origin off the pivot that was asked for, so a scene that uses pivots keeps one
@@ -697,6 +725,13 @@ impl Scene {
             let mut mesh = node.world_mesh().into_owned();
             for point in &mut mesh.verts {
                 *point = map(*point);
+            }
+            // Arbitrary vertex mappings invalidate analytic surfaces.
+            if !mesh.surfaces.is_empty() {
+                mesh.surfaces.clear();
+                for f in &mut mesh.faces {
+                    f.surface = None;
+                }
             }
             // An instance's generated name can coincide with an existing named part.
             let mut name = node.name.to_owned();
@@ -1830,7 +1865,7 @@ impl Scene {
 
     /// Run deterministic Layer A geometric craftsmanship lint & pairwise assembly contact graph.
     pub fn lint(&self, opts: crate::invariants::LintOptions) -> crate::invariants::LintReport {
-        use crate::invariants::{lint_part_invariants, LintFinding, LintReport, LintSeverity};
+        use crate::invariants::{lint_part_with_mesh, LintFinding, LintReport, LintSeverity};
         use crate::spatial::{classify_contact, ContactKind, PartContact};
 
         let mut findings: Vec<LintFinding> = Vec::new();
@@ -1844,7 +1879,7 @@ impl Scene {
         let total_parts = active_parts.len();
         let total_objs = total_parts + self.instances.len();
         for &(name, entry) in &active_parts {
-            lint_part_invariants(name, &entry.inv, total_objs, opts, &mut findings);
+            lint_part_with_mesh(name, &entry.mesh, &entry.inv, total_objs, opts, &mut findings);
             if entry.inv.is_valid_solid() {
                 if entry.overlap_check() == OverlapCheck::Overlap {
                     findings.push(LintFinding {
@@ -1869,7 +1904,7 @@ impl Scene {
         for (inst_name, list) in &self.instances {
             if let Some(first) = list.first() {
                 let inv = MeshInvariants::compute(&first.mesh);
-                lint_part_invariants(inst_name, &inv, total_objs, opts, &mut findings);
+                lint_part_with_mesh(inst_name, &first.mesh, &inv, total_objs, opts, &mut findings);
                 if inv.is_valid_solid() {
                     let overlap = if inv.components > 1 {
                         crate::boolean::check_overlapping_components(&first.mesh)

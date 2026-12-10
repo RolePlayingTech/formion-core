@@ -22,7 +22,7 @@ function printHelp() {
       `  sculta lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  sculta render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
       `  sculta draw [--scene] --out blueprint.svg [file|-]\n` +
-      `  sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|normals|remesh|scene] [--gbnf]\n` +
+      `  sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|normals|remesh|scene|assert] [--gbnf]\n` +
       `  sculta mcp\n` +
       `  sculta version | --version | -V\n\n` +
       `KEY OPTIONS:\n` +
@@ -39,7 +39,7 @@ function printHelp() {
       `  --json                Emit machine-readable JSON observation to stdout\n\n` +
       `EXAMPLES:\n` +
       `  sculta eval --scene --out scene.glb --render preview.png scene.sculta\n` +
-      `  sculta spec --topic deform   # also: curves, uv, normals, remesh, scene\n\n` +
+      `  sculta spec --topic deform   # also: curves, uv, normals, remesh, scene, assert\n\n` +
       `EXIT CODES:\n` +
       `  0  Success\n` +
       `  1  Script, I/O, or export error\n` +
@@ -98,7 +98,7 @@ async function main() {
       if (a === "--dialect" || a === "-d") {
         dialect = requireVal(args, i++, a, "value (pipe|compact)");
       } else if (a === "--topic" || a === "-t") {
-        topic = requireVal(args, i++, a, "value (deform|curves|uv|normals|remesh|scene)");
+        topic = requireVal(args, i++, a, "value (deform|curves|uv|normals|remesh|scene|assert)");
       } else if (a === "--gbnf") {
         gbnf = true;
       } else if (a.startsWith("-")) {
