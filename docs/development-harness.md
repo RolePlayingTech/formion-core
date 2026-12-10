@@ -7,11 +7,11 @@ This document defines the reproducible engineering gates, security checks, fuzzi
 | Budget | Target | Verification |
 | --- | --- | --- |
 | Core npm runtime dependencies | `0` (`"dependencies": {}`, zero `node:*` in `lib/edge.mjs` / `lib/workerd.mjs`) | `npm test` |
-| Core Rust dependencies (`sculta-core`) | `serde`, `serde_json`, `thiserror`, `smallvec` only (zero GPU, zero C/C++ FFI) | `Cargo.toml` / `Cargo.lock` |
+| Core Rust dependencies (`formion-core`) | `serde`, `serde_json`, `thiserror`, `smallvec` only (zero GPU, zero C/C++ FFI) | `Cargo.toml` / `Cargo.lock` |
 | Strict manifoldness | `WT=ok`, `NM=0`, `NMV=0`, `B=0`, `NaN=0`, zero self-intersections under `--strict` | `cargo test --release` + fuzzers |
 | Byte-identical determinism | Repeated sequential & multi-threaded replays produce identical bytes | `test_exports_are_byte_identical_across_runs_and_threads` |
 | Core MCP surface | Exactly 4 tools (`eval`, `inspect`, `tx`, `export`), Native = WASM exact schema parity; specialized features behind `inspect(topic=...)` | `npm test` + token probe |
-| Opt-in crate isolation | `sculta-wasm`, `sculta-server`, `sculta-print`, `sculta-cad` excluded from `default-members` and npm tarball | `npm pack --dry-run` + E2E isolation check |
+| Opt-in crate isolation | `formion-wasm`, `formion-server`, `formion-print`, `formion-cad` excluded from `default-members` and npm tarball | `npm pack --dry-run` + E2E isolation check |
 | Zero hardcoded local paths | No personal user home paths in tracked files | `python3 scripts/check_local_paths.py` |
 
 ## 2. Standard Verification Gates
@@ -24,8 +24,8 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
 # 2. Full release workspace test suite
 cargo test --locked --release \
-  -p sculta-core -p sculta-lang -p sculta-cli -p sculta-mcp \
-  -p sculta-server -p sculta-print -p sculta-cad -p sculta-wasm \
+  -p formion-core -p formion-lang -p formion-cli -p formion-mcp \
+  -p formion-server -p formion-print -p formion-cad -p formion-wasm \
   -- --skip test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans
 
 # 3. Rebuild WASM bundle & run npm smoke + MCP security parity tests
@@ -37,8 +37,8 @@ npm pack --dry-run
 python3 bench/verify_formion.py
 
 # 5. Offline runtime self-checks (Native & WASM)
-./target/release/sculta doctor --json
-node bin/sculta.mjs doctor --json
+./target/release/formion doctor --json
+node bin/formion.mjs doctor --json
 
 # 6. Hygiene & knowledge-base checks
 python3 scripts/check_local_paths.py
@@ -53,12 +53,12 @@ When building on Windows without Windows SDK `.lib` files on `LIB` (or when Git'
 $env:RUSTFLAGS = "-C linker=rust-lld -C linker-flavor=ld.lld"
 cargo +stable-x86_64-pc-windows-gnu clippy --locked --release --workspace --all-targets --all-features -- -D warnings
 cargo +stable-x86_64-pc-windows-gnu test --locked --release `
-  -p sculta-core -p sculta-lang -p sculta-cli -p sculta-mcp `
-  -p sculta-server -p sculta-print -p sculta-cad -p sculta-wasm `
+  -p formion-core -p formion-lang -p formion-cli -p formion-mcp `
+  -p formion-server -p formion-print -p formion-cad -p formion-wasm `
   -- --skip test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans
 ```
 
-For rebuilding `wasm/sculta.wasm` on Windows with the GNU toolchain, point the host linker at Rust's bundled `rust-lld.exe` (keeping `RUSTFLAGS` unset so `scripts/build-wasm.mjs` supplies wasm32 flags cleanly):
+For rebuilding `wasm/formion.wasm` on Windows with the GNU toolchain, point the host linker at Rust's bundled `rust-lld.exe` (keeping `RUSTFLAGS` unset so `scripts/build-wasm.mjs` supplies wasm32 flags cleanly):
 
 ```powershell
 $sys = (rustc +stable-x86_64-pc-windows-gnu --print sysroot).Trim()
@@ -73,29 +73,29 @@ Run extended fuzzing after modifying booleans, mesh operators, parsers, importer
 
 ```bash
 # 11,000+ unconstrained curved-tool modeling operations (0 panics, 0 NaNs)
-cargo test --locked --release -p sculta-core --test fuzz_invariants \
+cargo test --locked --release -p formion-core --test fuzz_invariants \
   test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans -- --nocapture
 
-# Extended seeded extreme-argument strict chains (increase SCULTA_FUZZ_CHAINS for deeper soaks)
-SCULTA_FUZZ_CHAINS=1000 cargo test --locked --release -p sculta-core --test fuzz_invariants \
+# Extended seeded extreme-argument strict chains (increase FORMION_FUZZ_CHAINS for deeper soaks)
+FORMION_FUZZ_CHAINS=1000 cargo test --locked --release -p formion-core --test fuzz_invariants \
   test_seeded_extreme_argument_chains_end_valid_or_in_a_clean_error -- --nocapture
 
 # Adversarial untrusted GLB/OBJ/STL parser fuzzing
-cargo test --locked --release -p sculta-core --test fuzz_invariants \
+cargo test --locked --release -p formion-core --test fuzz_invariants \
   test_import_parsers_adversarial_fuzz_zero_panics_zero_nans -- --nocapture
 
 # Language parser & macro/comprehension fuzzing
-cargo test --locked --release -p sculta-lang --test fuzz_expressiveness -- --nocapture
+cargo test --locked --release -p formion-lang --test fuzz_expressiveness -- --nocapture
 
 # Procedural animation, glTF 2.0 schema, diagnostic views & stdlib fuzzing (100 random clips)
-cargo test --locked --release -p sculta-lang --test diagnostics_and_stdlib -- --nocapture
+cargo test --locked --release -p formion-lang --test diagnostics_and_stdlib -- --nocapture
 ```
 
 ## 4. Real Benchmarks & Independent Geometry Verification
 
 ### Independent Multi-Format, glTF 2.0 & Parity Verifier (`bench/verify_formion.py`)
 
-`bench/verify_formion.py` independently parses exported `.stl`, `.obj`, `.3mf`, `.step`, `.glb` (including core glTF 2.0 `"animations"`), and `.png` outputs using pure Python + NumPy — without relying on `sculta-core`'s own invariant checker — and verifies:
+`bench/verify_formion.py` independently parses exported `.stl`, `.obj`, `.3mf`, `.step`, `.glb` (including core glTF 2.0 `"animations"`), and `.png` outputs using pure Python + NumPy — without relying on `formion-core`'s own invariant checker — and verifies:
 
 - Half-edge manifoldness (`NM=0`, `B=0`), Euler characteristic (`chi = V - E + F`, genus `g`), and exact signed tetrahedral volume against analytical expectations.
 - Strict glTF 2.0 animation compliance (monotonic non-negative `f32` timestamps with `min`/`max`, normalized hemisphere-aligned unit rotation quaternions, zero `target` on animation `bufferViews`, zero extensions).
@@ -112,10 +112,10 @@ python3 bench/verify_formion.py
 
 ```bash
 # Measure all 8 multi-hole / sequential boolean workloads (median in-process ms + WT/NM/genus/vol)
-python3 bench/csg_bench.py --bin target/release/sculta --reps 5
+python3 bench/csg_bench.py --bin target/release/formion --reps 5
 
 # Compare against a baseline binary (verifies exact genus & volume parity to 1e-6)
-python3 bench/csg_bench.py --bin target/release/sculta --baseline /path/to/baseline/sculta --reps 5
+python3 bench/csg_bench.py --bin target/release/formion --baseline /path/to/baseline/formion --reps 5
 ```
 
 ## 5. Subagent Code Review & Integration Protocol
@@ -134,10 +134,10 @@ Measured directly on this host (`rustc 1.100.1`, `node v22.14.0`, `python 3.12.3
 
 | Workload / Artifact | Pre-Iter-1 Baseline | Post-Iter-4 Current | Notes |
 | --- | ---: | ---: | --- |
-| `wasm/sculta.wasm` | 1,655,101 B (1,616.3 KiB) | 1,807,085 B (1,764.7 KiB) | Without `wasm-opt` (CI runs `wasm-opt -Oz`); npm tarball = **797.5 kB** (37 files, 0 deps) |
-| `target/release/sculta.exe` | 3,490,304 B | 3,871,232 B | Windows x86_64 GNU + `rust-lld` |
-| `target/release/sculta-mcp.exe` | 3,497,984 B | 3,815,936 B | Windows x86_64 GNU + `rust-lld` |
-| MCP `tools/list` (`cl100k_base`) | 1,025 tokens (3,215 chars) | 1,094 tokens (3,398 chars) | 4 tools only (+69 tokens total); exact Native = WASM JSON parity (`SPEC_PIPE` = 667 tokens) |
+| `wasm/formion.wasm` | 1,655,101 B (1,616.3 KiB) | 1,807,163 B (1,764.8 KiB) | Without `wasm-opt` (CI runs `wasm-opt -Oz`); npm tarball = **796.7 kB** (37 files, 0 deps) |
+| `target/release/formion.exe` | 3,490,304 B | 3,871,232 B | Windows x86_64 GNU + `rust-lld` |
+| `target/release/formion-mcp.exe` | 3,497,984 B | 3,815,936 B | Windows x86_64 GNU + `rust-lld` |
+| MCP `tools/list` (`cl100k_base`) | 1,025 tokens (3,215 chars) | 1,085 tokens (3,400 chars) | 4 tools only (+60 tokens total); exact Native = WASM JSON parity (`SPEC_PIPE` = 667 tokens) |
 | `doctor --json` self-check | — | 3.37 ms (native) / 38.96 ms (WASM) | Core checks only (before Blender probe): CSG + `assert` + `anim` + `anim_clear` + glTF 2.0 + 4 PNG views |
 | End-to-end CSG flange + `assert` + `.glb` | — | 11.0 ms median (min 8.5 ms) | Cold native process (`bench/verify_formion.py`, 5 runs) |
 | End-to-end animated assembly + `anim_clear(20)` + `.glb` | — | 15.9 ms median (min 13.8 ms) | Cold native process (`bench/verify_formion.py`, 5 runs) |
@@ -152,5 +152,5 @@ Measured directly on this host (`rustc 1.100.1`, `node v22.14.0`, `python 3.12.3
 | CSG `flange72_batch` (10,150 F) | 77.0 ms | 78.0 ms | `WT=ok NM=0 B=0` |
 | CSG `plate100_batch` (13,330 F) | 96.5 ms | 99.5 ms | `WT=ok NM=0 B=0` |
 | Curved-tool fuzz soak (11,000 ops) | — | 1,224.3 ms (0.111 ms/op) | 0 panics, 0 NaNs; 98.3% WT mutating; 100% WT under strict rollback |
-| Extreme-argument chains (`SCULTA_FUZZ_CHAINS=500`) | — | 500 chains (slowest 0.56 s) | 0 panics, 0 NaNs |
+| Extreme-argument chains (`FORMION_FUZZ_CHAINS=500`) | — | 500 chains (slowest 0.56 s) | 0 panics, 0 NaNs |
 | Animated clip + glTF 2.0 + clearance fuzz (100 clips) | — | 0.04 s | 0 panics, deterministic byte-identical `.glb` replay |

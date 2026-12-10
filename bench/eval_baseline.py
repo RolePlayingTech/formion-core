@@ -87,8 +87,8 @@ def call_openrouter(
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/wrong-nebula/sculta",
-            "X-Title": "sculta-bench",
+            "HTTP-Referer": "https://github.com/roleplayingtech/formion-core",
+            "X-Title": "formion-bench",
         },
         method="POST",
     )

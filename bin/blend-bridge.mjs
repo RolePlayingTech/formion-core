@@ -18,7 +18,7 @@ export async function writeBlendFromGlbBytes(glbBytes, outPath) {
   await mkdir(dirname(outPath), { recursive: true });
   const absOut = join(await realpath(dirname(outPath)), basename(outPath));
 
-  const tmpDir = await mkdtemp(join(tmpdir(), "sculta_blend_bridge_"));
+  const tmpDir = await mkdtemp(join(tmpdir(), "formion_blend_bridge_"));
   const tmpGlb = join(tmpDir, "scene.glb");
 
   const envBin = process.env.BLENDER_BIN?.trim();

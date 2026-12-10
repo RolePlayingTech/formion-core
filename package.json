@@ -26,23 +26,18 @@
     },
     "./formion.wasm": {
       "types": "./lib/wasm.d.ts",
-      "default": "./wasm/sculta.wasm"
-    },
-    "./sculta.wasm": {
-      "types": "./lib/wasm.d.ts",
-      "default": "./wasm/sculta.wasm"
+      "default": "./wasm/formion.wasm"
     },
     "./wasm": {
       "types": "./lib/wasm.d.ts",
-      "default": "./wasm/sculta.wasm"
+      "default": "./wasm/formion.wasm"
     },
-    "./wasm/sculta.wasm": "./wasm/sculta.wasm"
+    "./wasm/formion.wasm": "./wasm/formion.wasm"
   },
   "bin": {
-    "formion-core": "./bin/sculta.mjs",
-    "formion-mcp": "./bin/sculta-mcp.mjs",
-    "sculta": "./bin/sculta.mjs",
-    "sculta-mcp": "./bin/sculta-mcp.mjs"
+    "formion-core": "./bin/formion.mjs",
+    "formion": "./bin/formion.mjs",
+    "formion-mcp": "./bin/formion-mcp.mjs"
   },
   "files": [
     "bin/",
@@ -76,8 +71,7 @@
     "3mf",
     "stl",
     "wasm",
-    "rust",
-    "sculta"
+    "rust"
   ],
   "repository": {
     "type": "git",

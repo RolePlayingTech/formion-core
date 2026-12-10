@@ -1,6 +1,6 @@
 # How to embed `formion-core` in JavaScript, Edge, and Browsers
 
-Use this guide to evaluate `Sculta-Pipe` scripts, manage stateful modeling sessions, and export meshes or renders inside Node.js (`>=18.0.0`), Bun, Deno, Cloudflare Workers, Vercel/Netlify Edge, Fastly Compute, or browsers using the zero-dependency `formion-core` npm package.
+Use this guide to evaluate `Formion-Pipe` scripts, manage stateful modeling sessions, and export meshes or renders inside Node.js (`>=18.0.0`), Bun, Deno, Cloudflare Workers, Vercel/Netlify Edge, Fastly Compute, or browsers using the zero-dependency `formion-core` npm package.
 
 ## Install the package
 
@@ -12,9 +12,9 @@ npm install formion-core
 
 | Runtime | Auto-selected entry | Notes |
 | --- | --- | --- |
-| **Cloudflare Workers (`workerd`)** | `lib/workerd.mjs` | Zero boilerplate; statically imports `../wasm/sculta.wasm` for Wrangler's `CompiledWasm` rule. |
+| **Cloudflare Workers (`workerd`)** | `lib/workerd.mjs` | Zero boilerplate; statically imports `../wasm/formion.wasm` for Wrangler's `CompiledWasm` rule. |
 | **Vercel Edge / Netlify Edge / Fastly / Browsers** | `lib/edge.mjs` | Pure Web-standard loader with zero `node:*` references; accepts `WebAssembly.Module`, `Response`, `Uint8Array`, or URL. |
-| **Node.js / Bun / Deno** | `lib/index.mjs` | Lazy local-file loader for bundled `wasm/sculta.wasm`; zero top-level `node:*` imports. |
+| **Node.js / Bun / Deno** | `lib/index.mjs` | Lazy local-file loader for bundled `wasm/formion.wasm`; zero top-level `node:*` imports. |
 
 ## Node.js / TypeScript one-shot usage
 
@@ -65,7 +65,7 @@ export default {
 };
 ```
 
-If an isolate ever encounters a `WebAssembly.RuntimeError` (such as out-of-memory), `sculta` automatically evicts the poisoned WASM instance from its cache so the next request recovers cleanly on a fresh `WebAssembly.Instance`.
+If an isolate ever encounters a `WebAssembly.RuntimeError` (such as out-of-memory), `formion` automatically evicts the poisoned WASM instance from its cache so the next request recovers cleanly on a fresh `WebAssembly.Instance`.
 
 ## Vercel Edge, Netlify Edge, Fastly, and Browsers
 
@@ -73,17 +73,17 @@ Import the `.wasm` asset using the `.wasm`-suffixed subpath (`formion-core/wasm`
 
 ```js
 // Edge bundler (Vercel Edge / Netlify Edge / Fastly)
-import scultaWasm from "formion-core/formion.wasm";
+import formionWasm from "formion-core/formion.wasm";
 import { exportMesh } from "formion-core";
 
-const glb = await exportMesh("a = box(1, 1, 1)", "glb", { wasm: scultaWasm, strict: true });
+const glb = await exportMesh("a = box(1, 1, 1)", "glb", { wasm: formionWasm, strict: true });
 ```
 
 ```js
 // Browser / Web Worker (uses WebAssembly.instantiateStreaming when content-type is application/wasm)
-import { loadSculta } from "formion-core/edge";
+import { loadFormion } from "formion-core/edge";
 
-const engine = await loadSculta(fetch("/sculta.wasm"));
+const engine = await loadFormion(fetch("/formion.wasm"));
 const session = engine.createSession();
 try {
   session.eval("part = box(2, 2, 1) | bevel(vertical, 0.2)", { strict: true });
@@ -93,15 +93,15 @@ try {
 }
 ```
 
-## Run multi-step edits with a stateful `ScultaSession`
+## Run multi-step edits with a stateful `FormionSession`
 
-When your application applies iterative edits, maintains named checkpoints, or exports multi-part glTF scene graphs, load the WASM engine once with `loadSculta()` and create a `ScultaSession`:
+When your application applies iterative edits, maintains named checkpoints, or exports multi-part glTF scene graphs, load the WASM engine once with `loadFormion()` and create a `FormionSession`:
 
 ```js
 import { writeFile } from "node:fs/promises";
-import { loadSculta } from "formion-core";
+import { loadFormion } from "formion-core";
 
-const engine = await loadSculta();
+const engine = await loadFormion();
 const session = engine.createSession();
 
 try {
@@ -128,7 +128,7 @@ try {
 }
 ```
 
-Always call `session.free()` inside a `finally` block to release memory allocated inside the WebAssembly instance. Pass `{ fresh: true }` to `loadSculta(source, { fresh: true })` if you need an isolated `WebAssembly.Instance` rather than the cached instance.
+Always call `session.free()` inside a `finally` block to release memory allocated inside the WebAssembly instance. Pass `{ fresh: true }` to `loadFormion(source, { fresh: true })` if you need an isolated `WebAssembly.Instance` rather than the cached instance.
 
 ## Query the compiled spec and GBNF grammar at runtime
 
@@ -143,4 +143,4 @@ const deformDocs = await getSpecTopic("deform");
 ## Related references
 
 - [Reference: MCP, JS/TS, and HTTP APIs](../reference/apis.md)
-- [Reference: CLI (native `sculta` and npm `formion-core`)](../reference/cli.md)
+- [Reference: CLI (native `formion` and npm `formion-core`)](../reference/cli.md)

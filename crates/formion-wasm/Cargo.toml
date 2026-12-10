@@ -1,0 +1,18 @@
+[package]
+name = "formion-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Zero-dependency WebAssembly core for Formion (Node.js, Deno, Bun, and browsers)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+formion-core = { path = "../formion-core" }
+formion-lang = { path = "../formion-lang" }
+serde_json = "1"
+
+[lints]
+workspace = true

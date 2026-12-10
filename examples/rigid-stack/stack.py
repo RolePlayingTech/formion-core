@@ -16,7 +16,7 @@ CONDITION = ("| weld(preserve_parts=true) | fix_normals() | uv_pack() "
 LIGHTS = ('env("studio_3point",ev=0.45,rot=25)'
           ' + area_light("key",size=(2.8,1.8),ev=4,temp=5500) | aim(az=38,el=42,dist=5.5)'
           ' + area_light("rim",size=(1.4,2.4),ev=3.4,temp=7200) | aim(az=-138,el=28,dist=4.6)')
-ENGINES = ("sculta", "hullyeah", "bonedry", "jolteon")
+ENGINES = ("formion", "hullyeah", "bonedry", "jolteon")
 
 
 def schema(name, description, properties):
@@ -25,7 +25,7 @@ def schema(name, description, properties):
 
 
 TOOLS = [
-    schema("run", "Build or revise a rigid assembly. First supply Sculta geometry and BoneDry motion "
+    schema("run", "Build or revise a rigid assembly. First supply Formion geometry and BoneDry motion "
            "(input variable assembly). Later send only changed fields. Frame numbers start at zero.",
            {"geometry": {"type": "string"}, "condition": {"type": "string", "pattern": r"^\s*\|",
             "description": "Optional Hullyeah pipe override. Omit for baked PBR maps and per-part hulls. Lighting and camera settings belong outside this field."},
@@ -33,7 +33,7 @@ TOOLS = [
             "items": {"type": "integer", "minimum": 0}}, "azimuth": {"type": "number"},
             "revision": {"type": "integer", "description": "Expected current revision"}}),
     schema("inspect", "Show current paths, parts, frame times and renderer diagnostics on demand.",
-           {"stage": {"enum": ["files", "motion", "render", "sculta", "hullyeah", "bonedry"]}}),
+           {"stage": {"enum": ["files", "motion", "render", "formion", "hullyeah", "bonedry"]}}),
 ]
 
 
@@ -90,12 +90,13 @@ def command_for(engine):
     repo_root = HERE.parents[1]
     repos = Path(os.environ.get("STACK_REPOS", repo_root.parent))
     candidates = []
-    if engine == "sculta":
+    if engine == "formion":
         candidates.append(repo_root / "target" / "release" / f"{binary}{exe}")
+        candidates.append(repos / "formion-core" / "target" / "release" / f"{binary}{exe}")
     candidates.append(repos / engine / "target" / "release" / f"{binary}{exe}")
     command = next((str(c) for c in candidates if c.is_file()), None) or shutil.which(binary)
     if not command:
-        expected_dir = repo_root if engine == "sculta" else repos / engine
+        expected_dir = repo_root if engine == "formion" else repos / engine
         raise ValueError(f"build {binary} in {expected_dir} or put it on PATH")
     return [command, "mcp"] if engine in ("bonedry", "rootcause") else [command]
 
@@ -212,14 +213,14 @@ class Stack:
         clip = self.clip
         try:
             if config["geometry"] != self.config.get("geometry"):
-                cad = self.client("sculta")
+                cad = self.client("formion")
                 cad.call("tx", action="reset")
                 files["cad"] = f"r{new}/cad.glb"
-                logs["sculta"] = cad.call("eval", code=config["geometry"], strict=True,
+                logs["formion"] = cad.call("eval", code=config["geometry"], strict=True,
                                          scene=True, out=[files["cad"]])
                 if not (self.directory / files["cad"]).is_file():
                     cad.call("export", scene=True, path=files["cad"])
-                built.append("sculta")
+                built.append("formion")
             if built or config["condition"] != self.config.get("condition"):
                 hull = self.client("hullyeah")
                 source = f'asset = load("{files["cad"]}") {config["condition"]}'

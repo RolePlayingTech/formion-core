@@ -25,7 +25,7 @@ jobs:
       - name: Run Rust workspace test suite
         run: >
           cargo test --locked --release
-          -p sculta-core -p sculta-lang -p sculta-cli -p sculta-mcp -p sculta-server -p sculta-print -p sculta-cad -p sculta-wasm
+          -p formion-core -p formion-lang -p formion-cli -p formion-mcp -p formion-server -p formion-print -p formion-cad -p formion-wasm
           -- --skip test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans
 
   wasm-npm-smoke:
@@ -48,7 +48,7 @@ jobs:
         run: |
           pack_out="$(npm pack --dry-run 2>&1)"
           echo "$pack_out"
-          echo "$pack_out" | grep -q "wasm/sculta.wasm"
+          echo "$pack_out" | grep -q "wasm/formion.wasm"
           echo "$pack_out" | grep -q "README.md"
           echo "$pack_out" | grep -q "AGENTS.md"
 
@@ -68,7 +68,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: astral-sh/setup-uv@v5
-      - name: Build release sculta CLI
-        run: cargo build --locked --release -p sculta-cli
+      - name: Build release formion CLI
+        run: cargo build --locked --release -p formion-cli
       - name: Verify analytic B-Rep STEP exports with OpenCASCADE
         run: uv run --python 3.12 --with cadquery-ocp python bench/verify_occt_step.py --suite

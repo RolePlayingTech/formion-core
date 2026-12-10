@@ -1,0 +1,18 @@
+[package]
+name = "formion-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "formion-mcp"
+path = "src/main.rs"
+
+[dependencies]
+formion-core = { path = "../formion-core" }
+formion-lang = { path = "../formion-lang" }
+serde_json = "1.0"
+
+[lints]
+workspace = true

@@ -3,7 +3,7 @@
 
 Verifies exported geometry, manifoldness, signed volume, glTF 2.0 animation schema
 compliance, Native-vs-WASM parity, and real wall-clock timings WITHOUT relying on
-sculta-core's internal invariant checker.
+formion-core's internal invariant checker.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ from typing import Any
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-NATIVE_BIN = ROOT / "target" / "release" / ("sculta.exe" if os.name == "nt" else "sculta")
-WASM_CLI = ["node", str(ROOT / "bin" / "sculta.mjs")]
+NATIVE_BIN = ROOT / "target" / "release" / ("formion.exe" if os.name == "nt" else "formion")
+WASM_CLI = ["node", str(ROOT / "bin" / "formion.mjs")]
 
 
 # ---------------------------------------------------------------------------
@@ -329,7 +329,7 @@ def run_cli(cmd: list[str], stdin_text: str | None = None) -> subprocess.Complet
 def main() -> None:
     if not NATIVE_BIN.exists():
         raise FileNotFoundError(
-            f"Native binary missing at {NATIVE_BIN}. Build with `cargo build --release -p sculta-cli` first."
+            f"Native binary missing at {NATIVE_BIN}. Build with `cargo build --release -p formion-cli` first."
         )
 
     print("=== Formion Core Independent Verification & Benchmark Suite ===")

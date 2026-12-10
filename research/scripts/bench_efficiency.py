@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Reproducible offline efficiency & justification benchmark for Sculta + RAG KB + sculta-print.
+"""Reproducible offline efficiency & justification benchmark for Formion + RAG KB + formion-print.
 
 Measures dynamically against compiled release binaries, the read-only SQLite RAG DB,
 and checked-in test fixtures (using tempfile.TemporaryDirectory for zero side effects):
-  1. Artifact & binary footprints (sculta, sculta-mcp, sculta-print, sculta.wasm, RAG DB, corpus)
+  1. Artifact & binary footprints (formion, formion-mcp, formion-print, formion.wasm, RAG DB, corpus)
   2. MCP stdio JSON-RPC 2.0 schema & tool-call o200k_base token probes
   3. Deterministic CLI geometry/DFM/orient/export benchmarks (p50/p95/min/max ms + outputs)
   4. RAG KB latency, token compression, and primary-source citation benchmarks (18 queries)
@@ -42,11 +42,11 @@ from research.rag import build_rag, query_rag  # noqa: E402
 
 EXE_SUFFIX = ".exe" if sys.platform == "win32" else ""
 TARGET_RELEASE = REPO_ROOT / "target" / "release"
-SCULTA_BIN = TARGET_RELEASE / f"sculta{EXE_SUFFIX}"
-SCULTA_MCP_BIN = TARGET_RELEASE / f"sculta-mcp{EXE_SUFFIX}"
-SCULTA_PRINT_BIN = TARGET_RELEASE / f"sculta-print{EXE_SUFFIX}"
-WASM_BIN = REPO_ROOT / "wasm" / "sculta.wasm"
-RAG_DB_PATH = REPO_ROOT / "research" / "rag" / "sculta_print_kb.sqlite"
+FORMION_BIN = TARGET_RELEASE / f"formion{EXE_SUFFIX}"
+FORMION_MCP_BIN = TARGET_RELEASE / f"formion-mcp{EXE_SUFFIX}"
+FORMION_PRINT_BIN = TARGET_RELEASE / f"formion-print{EXE_SUFFIX}"
+WASM_BIN = REPO_ROOT / "wasm" / "formion.wasm"
+RAG_DB_PATH = REPO_ROOT / "research" / "rag" / "formion_print_kb.sqlite"
 CORPUS_DIR = REPO_ROOT / "research" / "corpus"
 NURB_REPORT_PATH = REPO_ROOT / "research" / "reports" / "nurb_inspection.md"
 FIXTURES_DIR = REPO_ROOT / "tests" / "e2e" / "fixtures"
@@ -193,21 +193,21 @@ def is_valid_http_url(url: str) -> bool:
 
 def check_required_files() -> list[str]:
     required = [
-        SCULTA_BIN,
-        SCULTA_MCP_BIN,
-        SCULTA_PRINT_BIN,
+        FORMION_BIN,
+        FORMION_MCP_BIN,
+        FORMION_PRINT_BIN,
         WASM_BIN,
         RAG_DB_PATH,
         CORPUS_DIR / "software.jsonl",
         CORPUS_DIR / "manufacturers.jsonl",
         CORPUS_DIR / "papers.jsonl",
         NURB_REPORT_PATH,
-        FIXTURES_DIR / "box_meters.sculta",
-        FIXTURES_DIR / "upside_down_t.sculta",
-        FIXTURES_DIR / "functional_bracket.sculta",
-        FIXTURES_DIR / "multi_color_ams.sculta",
-        FIXTURES_DIR / "multi_color_enclosure.sculta",
-        FIXTURES_DIR / "high_poly.sculta",
+        FIXTURES_DIR / "box_meters.formion",
+        FIXTURES_DIR / "upside_down_t.formion",
+        FIXTURES_DIR / "functional_bracket.formion",
+        FIXTURES_DIR / "multi_color_ams.formion",
+        FIXTURES_DIR / "multi_color_enclosure.formion",
+        FIXTURES_DIR / "high_poly.formion",
     ]
     missing = [str(p.relative_to(REPO_ROOT)) for p in required if not p.exists()]
     return missing
@@ -215,10 +215,10 @@ def check_required_files() -> list[str]:
 
 def measure_artifacts(enc: tiktoken.Encoding) -> dict[str, Any]:
     files = {
-        "sculta": SCULTA_BIN,
-        "sculta_mcp": SCULTA_MCP_BIN,
-        "sculta_print": SCULTA_PRINT_BIN,
-        "sculta_wasm": WASM_BIN,
+        "formion": FORMION_BIN,
+        "formion_mcp": FORMION_MCP_BIN,
+        "formion_print": FORMION_PRINT_BIN,
+        "formion_wasm": WASM_BIN,
         "rag_sqlite": RAG_DB_PATH,
         "software_jsonl": CORPUS_DIR / "software.jsonl",
         "manufacturers_jsonl": CORPUS_DIR / "manufacturers.jsonl",
@@ -237,13 +237,13 @@ def measure_artifacts(enc: tiktoken.Encoding) -> dict[str, Any]:
     cargo_toml = (REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
     pkg_json = json.loads((REPO_ROOT / "package.json").read_text(encoding="utf-8"))
     default_members_section = cargo_toml.split("default-members", 1)[-1].split("]", 1)[0]
-    sculta_print_excluded_from_default = "sculta-print" not in default_members_section
+    formion_print_excluded_from_default = "formion-print" not in default_members_section
     pkg_files = pkg_json.get("files", [])
     research_excluded_from_npm = not any("research" in str(entry) for entry in pkg_files)
-    crate_excluded_from_npm = not any("sculta-print" in str(entry) for entry in pkg_files)
+    crate_excluded_from_npm = not any("formion-print" in str(entry) for entry in pkg_files)
 
-    assert sculta_print_excluded_from_default, "crates/sculta-print must stay excluded from default-members"
-    assert research_excluded_from_npm and crate_excluded_from_npm, "package.json files must exclude research/ and sculta-print"
+    assert formion_print_excluded_from_default, "crates/formion-print must stay excluded from default-members"
+    assert research_excluded_from_npm and crate_excluded_from_npm, "package.json files must exclude research/ and formion-print"
 
     return {
         "bytes": sizes_bytes,
@@ -251,15 +251,15 @@ def measure_artifacts(enc: tiktoken.Encoding) -> dict[str, Any]:
             "corpus_jsonl_bytes": corpus_jsonl_bytes,
             "corpus_plus_report_bytes": corpus_plus_report_bytes,
             "rag_sqlite_mib": round(sizes_bytes["rag_sqlite"] / (1024 * 1024), 4),
-            "sculta_mb": round(sizes_bytes["sculta"] / (1024 * 1024), 3),
-            "sculta_mcp_mb": round(sizes_bytes["sculta_mcp"] / (1024 * 1024), 3),
-            "sculta_print_mb": round(sizes_bytes["sculta_print"] / (1024 * 1024), 3),
-            "sculta_wasm_kb": round(sizes_bytes["sculta_wasm"] / 1024, 2),
+            "formion_mb": round(sizes_bytes["formion"] / (1024 * 1024), 3),
+            "formion_mcp_mb": round(sizes_bytes["formion_mcp"] / (1024 * 1024), 3),
+            "formion_print_mb": round(sizes_bytes["formion_print"] / (1024 * 1024), 3),
+            "formion_wasm_kb": round(sizes_bytes["formion_wasm"] / 1024, 2),
         },
         "workspace_isolation": {
-            "sculta_print_excluded_from_default_members": sculta_print_excluded_from_default,
+            "formion_print_excluded_from_default_members": formion_print_excluded_from_default,
             "research_excluded_from_npm_files": research_excluded_from_npm,
-            "sculta_print_excluded_from_npm_files": crate_excluded_from_npm,
+            "formion_print_excluded_from_npm_files": crate_excluded_from_npm,
         },
     }
 
@@ -349,12 +349,12 @@ def probe_mcp_server(
 
 
 def probe_mcp_tool_session(enc: tiktoken.Encoding, tmpdir: Path) -> dict[str, Any]:
-    fixture = str(FIXTURES_DIR / "upside_down_t.sculta")
+    fixture = str(FIXTURES_DIR / "upside_down_t.formion")
     out_3mf = str(tmpdir / "mcp_upside_down_t.3mf")
     out_hm = str(tmpdir / "mcp_upside_down_t_hm.png")
 
     proc = subprocess.Popen(
-        [str(SCULTA_PRINT_BIN), "--mcp"],
+        [str(FORMION_PRINT_BIN), "--mcp"],
         cwd=str(REPO_ROOT),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -531,7 +531,7 @@ def run_timed_cli(
     runs: int,
     warmup: int = 1,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    cmd = [str(SCULTA_PRINT_BIN), *args]
+    cmd = [str(FORMION_PRINT_BIN), *args]
     for _ in range(warmup):
         res = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True)
         if res.returncode != expected_rc:
@@ -576,12 +576,12 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     high_poly_orient_runs = max(1, min(runs, 5))
     benchmarks: list[dict[str, Any]] = []
 
-    # 1. box_meters.sculta check --heatmap
+    # 1. box_meters.formion check --heatmap
     box_hm = tmpdir / "box_meters_hm.png"
     timing, parsed = run_timed_cli(
         [
             "check",
-            str(FIXTURES_DIR / "box_meters.sculta"),
+            str(FIXTURES_DIR / "box_meters.formion"),
             "--printer",
             "bambu_x1c",
             "--heatmap",
@@ -598,7 +598,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "box_meters_check_heatmap",
-            "fixture": "tests/e2e/fixtures/box_meters.sculta",
+            "fixture": "tests/e2e/fixtures/box_meters.formion",
             "operation": "check --heatmap",
             "printer": "bambu_x1c",
             "expected_rc": 0,
@@ -613,12 +613,12 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
         }
     )
 
-    # 2. upside_down_t.sculta check (with & without heatmap), orient, export --orient (.3mf, .step)
+    # 2. upside_down_t.formion check (with & without heatmap), orient, export --orient (.3mf, .step)
     t_hm = tmpdir / "upside_down_t_hm.png"
     timing, parsed = run_timed_cli(
         [
             "check",
-            str(FIXTURES_DIR / "upside_down_t.sculta"),
+            str(FIXTURES_DIR / "upside_down_t.formion"),
             "--printer",
             "bambu_x1c",
             "--heatmap",
@@ -634,7 +634,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "upside_down_t_check_heatmap",
-            "fixture": "tests/e2e/fixtures/upside_down_t.sculta",
+            "fixture": "tests/e2e/fixtures/upside_down_t.formion",
             "operation": "check --heatmap",
             "printer": "bambu_x1c",
             "expected_rc": 3,
@@ -653,7 +653,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     timing, parsed = run_timed_cli(
         [
             "orient",
-            str(FIXTURES_DIR / "upside_down_t.sculta"),
+            str(FIXTURES_DIR / "upside_down_t.formion"),
             "--printer",
             "bambu_x1c",
             "--out",
@@ -668,7 +668,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "upside_down_t_orient",
-            "fixture": "tests/e2e/fixtures/upside_down_t.sculta",
+            "fixture": "tests/e2e/fixtures/upside_down_t.formion",
             "operation": "orient",
             "printer": "bambu_x1c",
             "expected_rc": 0,
@@ -686,7 +686,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     timing, parsed = run_timed_cli(
         [
             "export",
-            str(FIXTURES_DIR / "upside_down_t.sculta"),
+            str(FIXTURES_DIR / "upside_down_t.formion"),
             "--printer",
             "bambu_x1c",
             "--orient",
@@ -702,7 +702,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "upside_down_t_export_orient_3mf",
-            "fixture": "tests/e2e/fixtures/upside_down_t.sculta",
+            "fixture": "tests/e2e/fixtures/upside_down_t.formion",
             "operation": "export --orient .3mf",
             "printer": "bambu_x1c",
             "expected_rc": 0,
@@ -719,7 +719,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     timing, parsed = run_timed_cli(
         [
             "export",
-            str(FIXTURES_DIR / "upside_down_t.sculta"),
+            str(FIXTURES_DIR / "upside_down_t.formion"),
             "--printer",
             "bambu_x1c",
             "--orient",
@@ -735,7 +735,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "upside_down_t_export_orient_step",
-            "fixture": "tests/e2e/fixtures/upside_down_t.sculta",
+            "fixture": "tests/e2e/fixtures/upside_down_t.formion",
             "operation": "export --orient .step",
             "printer": "bambu_x1c",
             "expected_rc": 0,
@@ -747,12 +747,12 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
         }
     )
 
-    # 3. functional_bracket.sculta check --heatmap
+    # 3. functional_bracket.formion check --heatmap
     fb_hm = tmpdir / "functional_bracket_hm.png"
     timing, parsed = run_timed_cli(
         [
             "check",
-            str(FIXTURES_DIR / "functional_bracket.sculta"),
+            str(FIXTURES_DIR / "functional_bracket.formion"),
             "--printer",
             "bambu_x1c",
             "--heatmap",
@@ -768,7 +768,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "functional_bracket_check_heatmap",
-            "fixture": "tests/e2e/fixtures/functional_bracket.sculta",
+            "fixture": "tests/e2e/fixtures/functional_bracket.formion",
             "operation": "check --heatmap",
             "printer": "bambu_x1c",
             "expected_rc": 3,
@@ -783,12 +783,12 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
         }
     )
 
-    # 4. multi_color_ams.sculta check --heatmap
+    # 4. multi_color_ams.formion check --heatmap
     mc_hm = tmpdir / "multi_color_ams_hm.png"
     timing, parsed = run_timed_cli(
         [
             "check",
-            str(FIXTURES_DIR / "multi_color_ams.sculta"),
+            str(FIXTURES_DIR / "multi_color_ams.formion"),
             "--printer",
             "bambu_x1c",
             "--heatmap",
@@ -804,7 +804,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "multi_color_ams_check_heatmap",
-            "fixture": "tests/e2e/fixtures/multi_color_ams.sculta",
+            "fixture": "tests/e2e/fixtures/multi_color_ams.formion",
             "operation": "check --heatmap",
             "printer": "bambu_x1c",
             "expected_rc": 0,
@@ -821,12 +821,12 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
         }
     )
 
-    # 5. multi_color_enclosure.sculta check, orient, export --orient .3mf & .step
+    # 5. multi_color_enclosure.formion check, orient, export --orient .3mf & .step
     enc_hm = tmpdir / "multi_color_enclosure_hm.png"
     timing, parsed = run_timed_cli(
         [
             "check",
-            str(FIXTURES_DIR / "multi_color_enclosure.sculta"),
+            str(FIXTURES_DIR / "multi_color_enclosure.formion"),
             "--printer",
             "bambu_p1s",
             "--heatmap",
@@ -840,7 +840,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "multi_color_enclosure_check_heatmap",
-            "fixture": "tests/e2e/fixtures/multi_color_enclosure.sculta",
+            "fixture": "tests/e2e/fixtures/multi_color_enclosure.formion",
             "operation": "check --heatmap",
             "printer": "bambu_p1s",
             "expected_rc": 0,
@@ -860,7 +860,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     timing, parsed = run_timed_cli(
         [
             "orient",
-            str(FIXTURES_DIR / "multi_color_enclosure.sculta"),
+            str(FIXTURES_DIR / "multi_color_enclosure.formion"),
             "--printer",
             "bambu_p1s",
             "--json",
@@ -872,7 +872,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "multi_color_enclosure_orient",
-            "fixture": "tests/e2e/fixtures/multi_color_enclosure.sculta",
+            "fixture": "tests/e2e/fixtures/multi_color_enclosure.formion",
             "operation": "orient",
             "printer": "bambu_p1s",
             "expected_rc": 0,
@@ -889,7 +889,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     timing, parsed = run_timed_cli(
         [
             "export",
-            str(FIXTURES_DIR / "multi_color_enclosure.sculta"),
+            str(FIXTURES_DIR / "multi_color_enclosure.formion"),
             "--printer",
             "bambu_p1s",
             "--orient",
@@ -905,7 +905,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "multi_color_enclosure_export_orient_3mf",
-            "fixture": "tests/e2e/fixtures/multi_color_enclosure.sculta",
+            "fixture": "tests/e2e/fixtures/multi_color_enclosure.formion",
             "operation": "export --orient .3mf",
             "printer": "bambu_p1s",
             "expected_rc": 0,
@@ -922,7 +922,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     timing, parsed = run_timed_cli(
         [
             "export",
-            str(FIXTURES_DIR / "multi_color_enclosure.sculta"),
+            str(FIXTURES_DIR / "multi_color_enclosure.formion"),
             "--printer",
             "bambu_p1s",
             "--orient",
@@ -937,7 +937,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "multi_color_enclosure_export_orient_step",
-            "fixture": "tests/e2e/fixtures/multi_color_enclosure.sculta",
+            "fixture": "tests/e2e/fixtures/multi_color_enclosure.formion",
             "operation": "export --orient .step",
             "printer": "bambu_p1s",
             "expected_rc": 0,
@@ -949,12 +949,12 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
         }
     )
 
-    # 6. high_poly.sculta check, orient, export .3mf & .step
+    # 6. high_poly.formion check, orient, export .3mf & .step
     hp_hm = tmpdir / "high_poly_hm.png"
     timing, parsed = run_timed_cli(
         [
             "check",
-            str(FIXTURES_DIR / "high_poly.sculta"),
+            str(FIXTURES_DIR / "high_poly.formion"),
             "--printer",
             "bambu_x1c",
             "--heatmap",
@@ -968,7 +968,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "high_poly_check_heatmap",
-            "fixture": "tests/e2e/fixtures/high_poly.sculta",
+            "fixture": "tests/e2e/fixtures/high_poly.formion",
             "operation": "check --heatmap",
             "printer": "bambu_x1c",
             "expected_rc": 3,
@@ -987,7 +987,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     timing, parsed = run_timed_cli(
         [
             "orient",
-            str(FIXTURES_DIR / "high_poly.sculta"),
+            str(FIXTURES_DIR / "high_poly.formion"),
             "--printer",
             "bambu_x1c",
             "--json",
@@ -998,7 +998,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "high_poly_orient",
-            "fixture": "tests/e2e/fixtures/high_poly.sculta",
+            "fixture": "tests/e2e/fixtures/high_poly.formion",
             "operation": "orient",
             "printer": "bambu_x1c",
             "expected_rc": 0,
@@ -1014,7 +1014,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     timing, parsed = run_timed_cli(
         [
             "export",
-            str(FIXTURES_DIR / "high_poly.sculta"),
+            str(FIXTURES_DIR / "high_poly.formion"),
             "--printer",
             "bambu_x1c",
             "--out",
@@ -1029,7 +1029,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "high_poly_export_3mf",
-            "fixture": "tests/e2e/fixtures/high_poly.sculta",
+            "fixture": "tests/e2e/fixtures/high_poly.formion",
             "operation": "export .3mf",
             "printer": "bambu_x1c",
             "expected_rc": 0,
@@ -1046,7 +1046,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     timing, parsed = run_timed_cli(
         [
             "export",
-            str(FIXTURES_DIR / "high_poly.sculta"),
+            str(FIXTURES_DIR / "high_poly.formion"),
             "--printer",
             "bambu_x1c",
             "--out",
@@ -1060,7 +1060,7 @@ def benchmark_cli(runs: int, tmpdir: Path) -> dict[str, Any]:
     benchmarks.append(
         {
             "id": "high_poly_export_step",
-            "fixture": "tests/e2e/fixtures/high_poly.sculta",
+            "fixture": "tests/e2e/fixtures/high_poly.formion",
             "operation": "export .step",
             "printer": "bambu_x1c",
             "expected_rc": 0,
@@ -1342,7 +1342,7 @@ def get_published_baselines() -> dict[str, Any]:
                 {"model": "gpt-5.6-sol", "tokens": 593633, "cost_usd": 2.53, "wall_time_s": 331},
             ],
         },
-        "sculta_vs_blender_cad_benchmarks": {
+        "formion_vs_blender_cad_benchmarks": {
             "phase1_baseline_report": {
                 "source": "docs/PHASE1_BASELINE_REPORT.md:17-45",
                 "bpy_silent_non_manifold_exit_0_count": 5,
@@ -1353,14 +1353,14 @@ def get_published_baselines() -> dict[str, Any]:
                 "source": "docs/PHASE2_LANGUAGE_ABLATION.md:24-28,53-57",
                 "trials_per_condition": 48,
                 "bpy_pass_at_1_pct": 68.8,
-                "sculta_pipe_pass_at_1_pct": 81.2,
+                "formion_pipe_pass_at_1_pct": 81.2,
                 "bpy_pass_at_3_pct": 85.4,
-                "sculta_pipe_pass_at_3_pct": 97.9,
+                "formion_pipe_pass_at_3_pct": 97.9,
                 "api_token_reduction_x": 2.48,
                 "completion_token_reduction_x": 4.85,
                 "median_code_token_reduction_x": 5.60,
                 "bpy_median_latency_ms": 1306.8,
-                "sculta_pipe_median_latency_ms": 25.9,
+                "formion_pipe_median_latency_ms": 25.9,
                 "latency_speedup_x": 50.4,
             },
             "extended_benchmark_report": {
@@ -1368,17 +1368,17 @@ def get_published_baselines() -> dict[str, Any]:
                 "total_paired_matrix_trials": 254,
                 "models_count": 12,
                 "labs_count": 10,
-                "sculta_pipe_low_medium_pass_at_3": "48/48 (100%)",
-                "sculta_pipe_low_medium_usd": [0.132, 0.202],
+                "formion_pipe_low_medium_pass_at_3": "48/48 (100%)",
+                "formion_pipe_low_medium_usd": [0.132, 0.202],
                 "bpy_low_medium_high_pass_at_3": "20/24 (83.3%)",
                 "bpy_high_usd": 1.285,
             },
             "verification_report": {
                 "source": "docs/VERIFICATION_REPORT.md:26-42",
                 "canonical_gate": "12/12 PASS",
-                "sculta_median_cold_eval_export_ms": 18.83,
+                "formion_median_cold_eval_export_ms": 18.83,
                 "blender_cold_eval_export_ms": 947.5,
-                "sculta_peak_rss_mb": 2.16,
+                "formion_peak_rss_mb": 2.16,
                 "blender_peak_rss_mb": 223.0,
             },
             "autoresearch_hillclimb": {
@@ -1402,17 +1402,17 @@ def run_benchmark(runs: int, rag_runs: int) -> dict[str, Any]:
 
     artifacts = measure_artifacts(enc)
     core_mcp = probe_mcp_server(
-        [str(SCULTA_MCP_BIN)],
+        [str(FORMION_MCP_BIN)],
         enc,
         ["eval", "inspect", "tx", "export"],
     )
     print_mcp = probe_mcp_server(
-        [str(SCULTA_PRINT_BIN), "--mcp"],
+        [str(FORMION_PRINT_BIN), "--mcp"],
         enc,
         ["print_check", "print_prep", "print_export", "print_profiles"],
     )
 
-    with tempfile.TemporaryDirectory(prefix="sculta_print_bench_") as tmp_str:
+    with tempfile.TemporaryDirectory(prefix="formion_print_bench_") as tmp_str:
         tmpdir = Path(tmp_str)
         mcp_session = probe_mcp_tool_session(enc, tmpdir)
         cli_bench = benchmark_cli(runs=runs, tmpdir=tmpdir)
@@ -1427,8 +1427,8 @@ def run_benchmark(runs: int, rag_runs: int) -> dict[str, Any]:
         "total_benchmark_duration_s": total_duration_s,
         "artifacts": artifacts,
         "mcp": {
-            "core_sculta_mcp": core_mcp,
-            "opt_in_sculta_print_mcp": print_mcp,
+            "core_formion_mcp": core_mcp,
+            "opt_in_formion_print_mcp": print_mcp,
             "combined_tools_compact_o200k_tokens": (
                 core_mcp["tools_compact_o200k_tokens"] + print_mcp["tools_compact_o200k_tokens"]
             ),
@@ -1444,17 +1444,17 @@ def print_human_summary(report: dict[str, Any]) -> None:
     b = report["artifacts"]["bytes"]
     d = report["artifacts"]["derived"]
     mcp = report["mcp"]
-    core_m = mcp["core_sculta_mcp"]
-    print_m = mcp["opt_in_sculta_print_mcp"]
+    core_m = mcp["core_formion_mcp"]
+    print_m = mcp["opt_in_formion_print_mcp"]
     rag_t = report["rag_benchmarks"]["corpus_totals"]
 
-    print("=== Sculta + sculta-print + RAG Efficiency Benchmark ===")
+    print("=== Formion + formion-print + RAG Efficiency Benchmark ===")
     print(f"Duration: {report['total_benchmark_duration_s']} s | Tokenizer: {report['tokenizer']}")
     print("\n[1] Binary & KB Footprints")
-    print(f"  sculta:       {b['sculta']:,} B ({d['sculta_mb']} MB)")
-    print(f"  sculta-mcp:   {b['sculta_mcp']:,} B ({d['sculta_mcp_mb']} MB)")
-    print(f"  sculta-print: {b['sculta_print']:,} B ({d['sculta_print_mb']} MB, excluded from default-members)")
-    print(f"  sculta.wasm:  {b['sculta_wasm']:,} B ({d['sculta_wasm_kb']} KB)")
+    print(f"  formion:       {b['formion']:,} B ({d['formion_mb']} MB)")
+    print(f"  formion-mcp:   {b['formion_mcp']:,} B ({d['formion_mcp_mb']} MB)")
+    print(f"  formion-print: {b['formion_print']:,} B ({d['formion_print_mb']} MB, excluded from default-members)")
+    print(f"  formion.wasm:  {b['formion_wasm']:,} B ({d['formion_wasm_kb']} KB)")
     print(
         f"  RAG SQLite:  {b['rag_sqlite']:,} B ({d['rag_sqlite_mib']} MiB, "
         f"{rag_t['total_chunks']} chunks, {rag_t['citations']['unique_primary_source_urls_union']} unique URLs)"
@@ -1462,11 +1462,11 @@ def print_human_summary(report: dict[str, Any]) -> None:
 
     print("\n[2] MCP Schema & Tool-Call Tokens (o200k_base)")
     print(
-        f"  core sculta-mcp:        {core_m['tool_count']} tools | "
+        f"  core formion-mcp:        {core_m['tool_count']} tools | "
         f"{core_m['tools_compact_o200k_tokens']} tok (<800) | handshake {core_m['handshake_total_ms']} ms"
     )
     print(
-        f"  opt-in sculta-print:    {print_m['tool_count']} tools | "
+        f"  opt-in formion-print:    {print_m['tool_count']} tools | "
         f"{print_m['tools_compact_o200k_tokens']} tok | handshake {print_m['handshake_total_ms']} ms"
     )
     print(f"  combined schema total: {mcp['combined_tools_compact_o200k_tokens']} o200k tokens")
@@ -1515,7 +1515,7 @@ def print_human_summary(report: dict[str, Any]) -> None:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Reproducible efficiency benchmark for Sculta + RAG KB + sculta-print."
+        description="Reproducible efficiency benchmark for Formion + RAG KB + formion-print."
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON only to stdout.")
     parser.add_argument("--runs", type=int, default=15, help="Timed CLI runs per fast fixture (default: 15).")

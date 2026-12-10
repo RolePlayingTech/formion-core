@@ -1,6 +1,6 @@
 # Formion Core (`formion-core`) Documentation
 
-Formion Core (`v0.4.6`, built on the Sculta pure-Rust engine) is a headless 3D polyhedral modeling engine built for AI agents, edge runtimes, CI pipelines, and developers. It runs through a native CLI (`sculta`), a zero-dependency universal npm WASM package (`formion-core` for Node.js, Cloudflare Workers, Edge, and browsers), an MCP stdio server (`sculta-mcp` / `formion-mcp`), an opt-in HTTP microservice (`sculta-server`), opt-in 3D printing and CAD crates (`sculta-print`, `sculta-cad`), and an offline Python sandbox kit (`sandbox/sculta.py`).
+Formion Core (`v0.4.6`) is a lightweight, deterministic, pure-Rust headless 3D polyhedral modeling and procedural animation engine built for AI agents, edge runtimes, CI pipelines, and developers. It runs through a native CLI (`formion`), a zero-dependency universal npm WASM package (`formion-core` for Node.js, Cloudflare Workers, Edge, and browsers), an MCP stdio server (`formion-mcp`), an opt-in HTTP microservice (`formion-server`), opt-in 3D printing and CAD crates (`formion-print`, `formion-cad`), and an offline Python sandbox kit (`sandbox/formion.py`).
 
 ```mermaid
 flowchart LR
@@ -10,13 +10,13 @@ flowchart LR
     C["HTTP Client / Sandbox"]
   end
   subgraph Surfaces["Runtime Surfaces"]
-    S1["sculta-cli / sculta-mcp"]
-    S2["sculta (WASM / workerd / edge)"]
-    S3["sculta-server (HTTP / scratch)"]
+    S1["formion-cli / formion-mcp"]
+    S2["formion (WASM / workerd / edge)"]
+    S3["formion-server (HTTP / scratch)"]
   end
   subgraph Core["Shared Pure-Rust Core"]
-    L["sculta-lang (Pipe / DSL / GBNF)"]
-    K["sculta-core (f64 PolyMesh + CoW + Invariants)"]
+    L["formion-lang (Pipe / DSL / GBNF)"]
+    K["formion-core (f64 PolyMesh + CoW + Invariants)"]
   end
   subgraph Outputs["Verified Artifacts"]
     O1["GLB / STEP / 3MF / STL / OBJ"]
@@ -38,16 +38,16 @@ flowchart LR
 
 | If you want to... | Start here |
 | --- | --- |
-| Let a coding agent install and verify Sculta for you | [Agent-driven setup runbook (`docs/agent-setup.md`)](agent-setup.md) |
+| Let a coding agent install and verify Formion for you | [Agent-driven setup runbook (`docs/agent-setup.md`)](agent-setup.md) |
 | Build and verify your first 3D part from scratch | [Tutorial: Build your first watertight part](tutorials/first-part.md) |
 | Connect Claude Code, Cursor, Codex, ChatGPT VM, or a local LLM | [How to connect AI agents (MCP, CLI, GBNF, and Sandboxes)](how-to/connect-ai-agents.md) |
 | Embed `formion-core` in Node.js, Cloudflare Workers, Edge, or browsers | [How to embed formion-core in JS, Edge, and Browsers](how-to/embed-wasm-js.md) |
 | Deploy to AWS, Cloudflare, Docker, `boat.dev`, or air-gapped VMs | [How to deploy Formion Core (HTTP, Docker, Cloud, and Sandboxes)](how-to/deploy-http-server.md) |
 | Model in millimeters/inches or clean up existing meshes | [How to work with units and process existing meshes](how-to/units-and-mesh-processing.md) |
-| Look up CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (native `sculta` and npm `formion-core`)](reference/cli.md) |
-| Look up `Sculta-Pipe`, `Sculta-DSL`, spec topics, and formats | [Reference: Language, units, and formats](reference/language-and-formats.md) |
+| Look up CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (native `formion` and npm `formion-core`)](reference/cli.md) |
+| Look up `Formion-Pipe`, `Formion-DSL`, spec topics, and formats | [Reference: Language, units, and formats](reference/language-and-formats.md) |
 | Look up MCP tool schemas, JS/TS/Edge API, and HTTP endpoints | [Reference: MCP, JS/TS, and HTTP APIs](reference/apis.md) |
-| Understand why Formion Core uses polyhedral invariants and strict budgets | [Explanation: Why Sculta exists](explanation/why-sculta.md) |
+| Understand why Formion Core uses polyhedral invariants and strict budgets | [Explanation: Why Formion exists](explanation/why-formion.md) |
 | Understand the 8-crate workspace and transactional kernel | [Explanation: Architecture](explanation/architecture.md) |
 
 ## Agent entry points
@@ -55,16 +55,16 @@ flowchart LR
 These root files are packaged inside the `formion-core` npm tarball and tuned for coding agents:
 
 - [`docs/agent-setup.md`](agent-setup.md): Self-contained interactive setup runbook for coding agents (with truncation guard and per-step checks).
-- [`SKILL.md`](../SKILL.md): Drop-in agent skill with five smoke-tested `Sculta-Pipe` recipes.
+- [`SKILL.md`](../SKILL.md): Drop-in agent skill with five smoke-tested `Formion-Pipe` recipes.
 - [`AGENTS.md`](../AGENTS.md): Compact agent workflow rules and CLI/MCP invocation guide.
 - [`llms.txt`](../llms.txt): Self-contained machine-readable language cheat sheet and repository index.
-- [`grammar/sculta_pipe.gbnf`](../grammar/sculta_pipe.gbnf): Formal GBNF grammar for constrained local-LLM decoding.
+- [`grammar/formion_pipe.gbnf`](../grammar/formion_pipe.gbnf): Formal GBNF grammar for constrained local-LLM decoding.
 
 ## Contributor docs and blueprints
 
 - [`CONTRIBUTING.md`](../CONTRIBUTING.md): Hard budgets for binary size, MCP tokens, strict manifoldness, and opt-in crates.
 - [`ROADMAP.md`](../ROADMAP.md): Project roadmap and milestone status.
-- [`contribute/README.md`](../contribute/README.md): Design blueprints for planned opt-in addons (`sculta-print`, `sculta-ue`, craftsmanship, retopology feasibility).
+- [`contribute/README.md`](../contribute/README.md): Design blueprints for planned opt-in addons (`formion-print`, `formion-ue`, craftsmanship, retopology feasibility).
 
 ## Archived benchmark and engineering reports
 

@@ -6,9 +6,9 @@ Lightweight pure-Rust headless 3D polyhedral modeling and procedural animation e
 
 ## Highlights
 
-- **Pure-Rust `f64` polyhedral kernel (`sculta-core`)**: watertight-by-default CSG booleans (BVH-localized), semantic face/edge selectors, bevel, shell, subdivide, loft, sweep, revolve, gear, thread, `text3d`, deformers, LSCM UV unwrap, QEM decimation, Surface Nets remesh, vertex colors (`COLOR_0`), and pure-Rust studio/diagnostic/storyboard PNG & SVG rendering with zero GPU required.
-- **Deterministic procedural rigid & kinematic animation (`sculta-core::anim`)**: named multi-track keyframe clips (`Translation`, `Rotation`, `Scale`), `Linear`/`Step`/`Smooth` interpolation, automatic multi-turn quaternion substepping with SLERP, hierarchical `group(...)` propagation, `anim_clear(...)` collision verification, standard core glTF 2.0 `"animations"` export (zero extensions), and multi-frame `view="anim"` storyboards.
-- **Declarative modeling & spatial contracts (`sculta-lang`)**: `Sculta-Pipe` (`name = prim(...) | op(...)`), compact `Sculta-DSL`, persistent scalars, `def` macros, list comprehensions, transactional `assert` contracts (`clearance`, `grounded`, `connected`, `intersects`, `swing_clear`, `slide_clear`, `anim_clear`), lazy topic specs (`assert`, `anim`, `stdlib`, ...), and formal GBNF grammar ([grammar/sculta_pipe.gbnf](grammar/sculta_pipe.gbnf)).
+- **Pure-Rust `f64` polyhedral kernel (`formion-core`)**: watertight-by-default CSG booleans (BVH-localized), semantic face/edge selectors, bevel, shell, subdivide, loft, sweep, revolve, gear, thread, `text3d`, deformers, LSCM UV unwrap, QEM decimation, Surface Nets remesh, vertex colors (`COLOR_0`), and pure-Rust studio/diagnostic/storyboard PNG & SVG rendering with zero GPU required.
+- **Deterministic procedural rigid & kinematic animation (`formion-core::anim`)**: named multi-track keyframe clips (`Translation`, `Rotation`, `Scale`), `Linear`/`Step`/`Smooth` interpolation, automatic multi-turn quaternion substepping with SLERP, hierarchical `group(...)` propagation, `anim_clear(...)` collision verification, standard core glTF 2.0 `"animations"` export (zero extensions), and multi-frame `view="anim"` storyboards.
+- **Declarative modeling & spatial contracts (`formion-lang`)**: `Formion-Pipe` (`name = prim(...) | op(...)`), compact `Formion-DSL`, persistent scalars, `def` macros, list comprehensions, transactional `assert` contracts (`clearance`, `grounded`, `connected`, `intersects`, `swing_clear`, `slide_clear`, `anim_clear`), lazy topic specs (`assert`, `anim`, `stdlib`, ...), and formal GBNF grammar ([grammar/formion_pipe.gbnf](grammar/formion_pipe.gbnf)).
 - **Transactional strict mode & confinement**: copy-on-write `Arc<PolyMesh>` snapshots auto-roll back any script error, assertion failure, or manifold violation (`WT=ok NM=0 B=0`); opt-in fail-closed `--root` symlink/junction confinement and bounded asset/frame guards.
 - **Multi-format export & import**: `.glb` (PBR + UVs + `COLOR_0` + glTF 2.0 `animations`), analytic B-Rep `.step`/`.stp`, `.3mf`, `.stl`, `.obj`, `.svg` engineering blueprints, `.png` previews (`quad|iso|wire|section|scale|anim`), and `.blend` (via optional local Blender CLI bridge).
 - **Zero-dependency universal npm/WASM package**: runs in Node.js (`>=18`), Bun, Deno, Cloudflare Workers (`workerd`), Vercel/Netlify Edge, Fastly Compute, and browsers, with offline `doctor` self-check and full Native = WASM parity.
@@ -35,7 +35,7 @@ section(flange, 0.0)
 EOF
 ```
 
-### MCP Server (`formion-mcp` / `sculta-mcp`)
+### MCP Server (`formion-mcp`)
 
 Add to your MCP client config (`.mcp.json`, `.cursor/mcp.json`, Antigravity `mcp_config.json`, etc.):
 
@@ -50,7 +50,7 @@ Add to your MCP client config (`.mcp.json`, `.cursor/mcp.json`, Antigravity `mcp
 }
 ```
 
-Pass `"--root", "/path/to/workdir"` (or set `SCULTA_MCP_ROOT`) to confine all MCP file reads and exports to explicit directories.
+Pass `"--root", "/path/to/workdir"` (or set `FORMION_MCP_ROOT`) to confine all MCP file reads and exports to explicit directories.
 
 ### JavaScript / TypeScript / Edge API
 
@@ -75,13 +75,13 @@ const svg = await drawSvg(code, { strict: true });
 ### Native Rust Build (requires Rust `>= 1.82`)
 
 ```bash
-# Default core crates (sculta-core, sculta-lang, sculta-cli, sculta-mcp)
+# Default core crates (formion-core, formion-lang, formion-cli, formion-mcp)
 cargo build --release
 
 # Opt-in crates
-cargo build --profile static-release -p sculta-server
-cargo build --release -p sculta-print
-cargo build --release -p sculta-cad
+cargo build --profile static-release -p formion-server
+cargo build --release -p formion-print
+cargo build --release -p formion-cad
 
 # Rebuild WASM bundle (requires rustup target add wasm32-unknown-unknown)
 npm run build:wasm
@@ -92,14 +92,14 @@ npm test
 
 | Tier | Crate | Role |
 | --- | --- | --- |
-| **Default core** | `crates/sculta-core` | Pure-Rust `f64` polyhedral kernel, BVH booleans, invariants, procedural animation, renderer, exporters/importers |
-| **Default core** | `crates/sculta-lang` | `Sculta-Pipe` & `Sculta-DSL` parsers, transactional evaluator, spatial assertions, specs, GBNF grammar |
-| **Default core** | `crates/sculta-cli` | Native `sculta` CLI (`eval`, `lint`, `render`, `draw`, `inspect`, `spec`, `doctor`) |
-| **Default core** | `crates/sculta-mcp` | Native stdio JSON-RPC 2.0 MCP server (`eval`, `inspect`, `tx`, `export`) |
-| **Opt-in** | `crates/sculta-wasm` | `wasm32-unknown-unknown` C-ABI module bundled into `wasm/sculta.wasm` |
-| **Opt-in** | `crates/sculta-server` | Multi-threaded HTTP/1.1 microservice (`/health`, `/spec`, `/v1/eval`, `/v1/process`) |
-| **Opt-in** | `crates/sculta-print` | 3D-printing DFM audit, orientation, heatmaps, and slicer-ready `.3mf`/`.step` export |
-| **Opt-in** | `crates/sculta-cad` | STEP/NURBS import, CNC machinability DFM, ISO 286 fits, params, and surface probing |
+| **Default core** | `crates/formion-core` | Pure-Rust `f64` polyhedral kernel, BVH booleans, invariants, procedural animation, renderer, exporters/importers |
+| **Default core** | `crates/formion-lang` | `Formion-Pipe` & `Formion-DSL` parsers, transactional evaluator, spatial assertions, specs, GBNF grammar |
+| **Default core** | `crates/formion-cli` | Native `formion` CLI (`eval`, `lint`, `render`, `draw`, `inspect`, `spec`, `doctor`) |
+| **Default core** | `crates/formion-mcp` | Native stdio JSON-RPC 2.0 MCP server (`eval`, `inspect`, `tx`, `export`) |
+| **Opt-in** | `crates/formion-wasm` | `wasm32-unknown-unknown` C-ABI module bundled into `wasm/formion.wasm` |
+| **Opt-in** | `crates/formion-server` | Multi-threaded HTTP/1.1 microservice (`/health`, `/spec`, `/v1/eval`, `/v1/process`) |
+| **Opt-in** | `crates/formion-print` | 3D-printing DFM audit, orientation, heatmaps, and slicer-ready `.3mf`/`.step` export |
+| **Opt-in** | `crates/formion-cad` | STEP/NURBS import, CNC machinability DFM, ISO 286 fits, params, and surface probing |
 
 ## Documentation & Agent Entry Points
 

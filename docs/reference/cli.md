@@ -1,30 +1,30 @@
-# CLI reference (native `sculta` and npm `formion-core`)
+# CLI reference (native `formion` and npm `formion-core`)
 
-Formion Core ships two command-line executables backed by the same `sculta-lang` and `sculta-core` crates (`v0.4.6`):
+Formion Core ships two command-line executables backed by the same `formion-lang` and `formion-core` crates (`v0.4.6`):
 
-- `sculta`: native Rust binary compiled from `crates/sculta-cli/src/main.rs`.
-- `formion-core` (aliases `sculta`, `formion-mcp`, `sculta-mcp` inside the `formion-core` npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/sculta.mjs` and `bin/sculta-mcp.mjs`.
+- `formion`: native Rust binary compiled from `crates/formion-cli/src/main.rs`.
+- `formion-core` (bins `formion-core`, `formion`, and `formion-mcp` inside the `formion-core` npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/formion.mjs` and `bin/formion-mcp.mjs`.
 
 ## Subcommands
 
-| Subcommand | Native `sculta` | WASM `formion-core` | Description |
+| Subcommand | Native `formion` | WASM `formion-core` | Description |
 | --- | --- | --- | --- |
 | `eval` | Yes | Yes | Evaluate a script from a file path or stdin (`-` or omitted), print observation, and optionally export mesh, PNG, or SVG. |
 | `lint` | Yes | Yes | Evaluate a script and run deterministic Layer A craftsmanship lint + pairwise assembly contact graph. |
 | `render` | Yes | Yes | Evaluate a script and render a software PNG preview (`--out preview.png` required; pass `--scene` for all parts). |
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
 | `inspect` | Yes | No | Inspect an existing `.glb`, `.obj`, or `.stl` mesh file and print invariants and extracted geometric features. |
-| `spec` | Yes | Yes | Print the compiled `Sculta-Pipe` or `Sculta-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
+| `spec` | Yes | Yes | Print the compiled `Formion-Pipe` or `Formion-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
 | `doctor` | Yes | Yes | Offline self-check validating strict CSG, spatial `assert`, procedural `anim`, `anim_clear`, glTF 2.0 animation export, PNG rendering, and optional Blender bridge detection (`--json` supported). |
-| `mcp` | Separate binary (`sculta-mcp`) | Yes (`formion-core mcp` / `formion-mcp` / `sculta-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
-| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`sculta 0.4.6`). |
+| `mcp` | Separate binary (`formion-mcp`) | Yes (`formion-core mcp` / `formion-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
+| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`formion 0.4.6`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
 
 ## `eval` options
 
-| Flag | Default | Native `sculta` | WASM `formion-core` | Behavior |
+| Flag | Default | Native `formion` | WASM `formion-core` | Behavior |
 | --- | --- | --- | --- | --- |
-| `--dialect`, `-d <pipe\|compact>` | `pipe` | Yes | Yes | Select `Sculta-Pipe` (`pipe`) or `Sculta-DSL` (`compact`). |
+| `--dialect`, `-d <pipe\|compact>` | `pipe` | Yes | Yes | Select `Formion-Pipe` (`pipe`) or `Formion-DSL` (`compact`). |
 | `--unit`, `-u <m\|cm\|mm\|um\|in\|ft>` | `m` | Yes | Yes | Set initial scene model unit before evaluating script. |
 | `--strict` | Enabled | Yes | Yes | Enforce watertightness, zero non-manifold edges, finite vertices, and non-degenerate volume. |
 | `--no-strict` | Disabled | Yes | Yes | Disable strict invariant rejection and exit code `3`. |
@@ -46,11 +46,11 @@ Formion Core ships two command-line executables backed by the same `sculta-lang`
 
 ### `render`
 
-- Native: `sculta render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view VIEW] [--size 512] --out preview.png [file|-]`
-- Native explicit camera: `sculta render --camera frame.json --out preview.png scene.sculta`.
+- Native: `formion render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view VIEW] [--size 512] --out preview.png [file|-]`
+- Native explicit camera: `formion render --camera frame.json --out preview.png scene.formion`.
   One file describes one frame, e.g.
   `{"eye":[3,-4,2],"target":[0,0,0],"up":[0,0,1],"width":800,"height":600,"ortho_height":4}`.
-  Vectors use Sculta scene units and axes (Z up). Supply exactly one vertical projection
+  Vectors use Formion scene units and axes (Z up). Supply exactly one vertical projection
   parameter: `ortho_height` in scene units or `fov_y_degrees` between 0 and 180.
   Each image dimension accepts 1 through 2048 pixels. The near plane is 0.0001 times
   the eye-to-target distance. These frames can be stored in a list for a camera path.
@@ -58,12 +58,12 @@ Formion Core ships two command-line executables backed by the same `sculta-lang`
 
 ### `draw`
 
-- Native: `sculta draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
+- Native: `formion draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
 - WASM: `formion-core draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
 
 ### `spec`
 
-- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene|assert|anim|stdlib>] [--gbnf]` (also accepts topic as a positional argument, e.g. `sculta spec anim`).
+- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene|assert|anim|stdlib>] [--gbnf]` (also accepts topic as a positional argument, e.g. `formion spec anim`).
 
 ### `doctor`
 
@@ -82,16 +82,16 @@ Formion Core ships two command-line executables backed by the same `sculta-lang`
 
 | Variable | Surface | Default | Effect |
 | --- | --- | --- | --- |
-| `BLENDER_BIN` | Native `sculta`/`sculta-mcp` and Node `formion-core`/`formion-mcp` | `blender` on `PATH` (or macOS `/Applications/Blender.app/Contents/MacOS/Blender`) | Path to local Blender binary invoked when exporting `.blend`. |
-| `SCULTA_MCP_ROOT` | Native `sculta-mcp`, `sculta-print --mcp`, `sculta-cad --mcp`, Node `formion-mcp` | Unset (unrestricted) | `PATH`-separated list of allowed root folders for MCP file I/O (fails closed with exit `2` on invalid values). |
-| `SCULTA_MCP_LOG` | Native `sculta-mcp` and Node `formion-mcp` | Unset | Optional JSONL session journal output path. |
-| `SCULTA_BIN` | `sandbox/sculta.py` | Auto-discovered | Explicit path to static `sculta` binary in air-gapped Python sandboxes. |
+| `BLENDER_BIN` | Native `formion`/`formion-mcp` and Node `formion-core`/`formion-mcp` | `blender` on `PATH` (or macOS `/Applications/Blender.app/Contents/MacOS/Blender`) | Path to local Blender binary invoked when exporting `.blend`. |
+| `FORMION_MCP_ROOT` | Native `formion-mcp`, `formion-print --mcp`, `formion-cad --mcp`, Node `formion-mcp` | Unset (unrestricted) | `PATH`-separated list of allowed root folders for MCP file I/O (fails closed with exit `2` on invalid values). |
+| `FORMION_MCP_LOG` | Native `formion-mcp` and Node `formion-mcp` | Unset | Optional JSONL session journal output path. |
+| `FORMION_BIN` | `sandbox/formion.py` | Auto-discovered | Explicit path to static `formion` binary in air-gapped Python sandboxes. |
 
 ## Native vs WASM parity matrix
 
-| Capability | Native `sculta` | WASM `formion-core` | Notes |
+| Capability | Native `formion` | WASM `formion-core` | Notes |
 | --- | --- | --- | --- |
-| `Sculta-Pipe` and `Sculta-DSL` evaluation | Yes | Yes | Identical `sculta-lang` and `sculta-core` code. |
+| `Formion-Pipe` and `Formion-DSL` evaluation | Yes | Yes | Identical `formion-lang` and `formion-core` code. |
 | In-script `units("mm")` declaration | Yes | Yes | Portable across every runtime surface. |
 | CLI `--unit` / `-u` flag | Yes | Yes | Sets initial unit before evaluating the script. |
 | CLI `--view` PNG views | Yes | Yes | Both CLIs support `quad`, `front`, `back`, `right`, `left`, `top`, `iso`, `wire`, `section[:x\|y\|z]`, `scale`, `anim[:clip[:cam]]`, `anim@<t>`. |
@@ -99,4 +99,4 @@ Formion Core ships two command-line executables backed by the same `sculta-lang`
 | Offline `doctor [--json]` self-check | Yes | Yes | End-to-end CSG, assertion, animation, glTF 2.0, and PNG self-check. |
 | `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters (including glTF 2.0 `animations`) and software rasterizer. |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |
-| Built-in `mcp` subcommand | Separate binary (`sculta-mcp`) | Yes (`sculta mcp`) | Native builds separate `sculta` and `sculta-mcp` binaries. |
+| Built-in `mcp` subcommand | Separate binary (`formion-mcp`) | Yes (`formion mcp`) | Native builds separate `formion` and `formion-mcp` binaries. |

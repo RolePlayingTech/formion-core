@@ -5,13 +5,13 @@ Instructions for AI coding agents using or contributing to **Formion Core** (`fo
 ## 1. Interfaces
 
 - **MCP server (preferred for iterative modeling):**
-  - WASM (zero-install): `npx -y -p formion-core formion-mcp` (alias: `sculta-mcp`)
-  - Native binary: `target/release/sculta-mcp`
-  - Security: pass `--root <dir>` (repeatable) or `SCULTA_MCP_ROOT=<dir>` when processing untrusted prompts; blank, bare, or invalid roots exit with code `2`.
-  - Optional JSONL session log: `--log <path>` or `SCULTA_MCP_LOG=<path>`.
+  - WASM (zero-install): `npx -y -p formion-core formion-mcp`
+  - Native binary: `target/release/formion-mcp`
+  - Security: pass `--root <dir>` (repeatable) or `FORMION_MCP_ROOT=<dir>` when processing untrusted prompts; blank, bare, or invalid roots exit with code `2`.
+  - Optional JSONL session log: `--log <path>` or `FORMION_MCP_LOG=<path>`.
 - **CLI (single-shot pipelines):**
-  - WASM: `npx -y formion-core ...` (aliases: `formion-core`, `sculta`)
-  - Native: `target/release/sculta ...`
+  - WASM: `npx -y formion-core ...` (binaries: `formion-core`, `formion`)
+  - Native: `target/release/formion ...`
   - Exit codes: `0` success, `1` script/I/O/export error, `2` CLI usage error, `3` strict manifold/invariant failure.
 
 ## 2. Core Modeling Rules
@@ -24,15 +24,15 @@ Instructions for AI coding agents using or contributing to **Formion Core** (`fo
 6. **Use progressive topic specs on demand** instead of guessing advanced syntax:
    - CLI: `formion-core spec --topic <deform|curves|uv|normals|remesh|scene|assert|anim|stdlib>`
    - MCP: `inspect({ "topic": "deform" | "curves" | "uv" | "normals" | "remesh" | "scene" | "assert" | "anim" | "stdlib" })`
-   - Constrained decoding grammar: `formion-core spec --gbnf` (source: [grammar/sculta_pipe.gbnf](grammar/sculta_pipe.gbnf)).
+   - Constrained decoding grammar: `formion-core spec --gbnf` (source: [grammar/formion_pipe.gbnf](grammar/formion_pipe.gbnf)).
 7. **Verify geometry, clearance, and motion programmatically before exporting.** Use `assert clearance(...)`, `assert connected(...)`, `assert grounded(...)`, `assert swing_clear(...)`, `assert slide_clear(...)`, and `assert anim_clear(...)` (loaded via `topic="assert"` / `topic="anim"`), inspect cutaways/scale with `view: "wire" | "section" | "scale"`, or preview animated assemblies with `view: "anim"` / `"anim:<clip>"` / `"anim@<t>"`.
-8. **Run offline self-diagnostics with `doctor`.** Both `sculta doctor --json` and `npx -y formion-core doctor --json` verify CSG, assertions, procedural animation, glTF 2.0 export, and PNG rendering in one call.
+8. **Run offline self-diagnostics with `doctor`.** Both `formion doctor --json` and `npx -y formion-core doctor --json` verify CSG, assertions, procedural animation, glTF 2.0 export, and PNG rendering in one call.
 
 ## 3. MCP Tools (4 tools)
 
 | Tool | Purpose |
 | --- | --- |
-| `eval` | Run transactional `Sculta-Pipe` (`strict: true` default), auto-lint, and optionally render/export via `out: [...]` (`.png` returned inline; supports `view`: `quad\|front\|back\|right\|left\|top\|iso\|wire\|section\|scale\|anim[:clip[:cam]]\|anim@<t>`). |
+| `eval` | Run transactional `Formion-Pipe` (`strict: true` default), auto-lint, and optionally render/export via `out: [...]` (`.png` returned inline; supports `view`: `quad\|front\|back\|right\|left\|top\|iso\|wire\|section\|scale\|anim[:clip[:cam]]\|anim@<t>`). |
 | `inspect` | Inspect scene invariants, drill into a single part (`part`), run full craftsmanship lint + contact graph (`lint: true`), or fetch a `topic` spec (`deform\|curves\|uv\|normals\|remesh\|scene\|assert\|anim\|stdlib`). |
 | `tx` | O(1) copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`. |
 | `export` | Export `.glb` (with glTF 2.0 `animations`), `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via local Blender bridge), or `.png` studio/diagnostic/storyboard previews (`paths: [...]`, `scene: true`, `view`, `size`). |
@@ -48,7 +48,7 @@ npm pack --dry-run
 
 # Rust lints & tests (requires Rust >= 1.82)
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --release -p sculta-core -p sculta-lang -p sculta-cli -p sculta-mcp -p sculta-server -p sculta-print -p sculta-cad -p sculta-wasm
+cargo test --locked --release -p formion-core -p formion-lang -p formion-cli -p formion-mcp -p formion-server -p formion-print -p formion-cad -p formion-wasm
 
 # Independent geometry/glTF/parity verifier, hygiene & knowledge-base checks
 python3 bench/verify_formion.py
