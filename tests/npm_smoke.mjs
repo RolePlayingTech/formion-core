@@ -938,7 +938,69 @@ section(flange, 0.0)
     );
     assert.ok(!rInsp.result.content[0].text.includes("temp:"), "failing assert must roll back temp part");
   }
-  console.log("PASS 6/6: MCP --root confinement (fail-closed args, frame limit, writes, symlinks, load(), parity, assertions)");
+
+  // Iteration 3 parity: deterministic procedural animation (`anim`, `anim_clear`, animated glTF 2.0, storyboard PNG) in WASM MCP.
+  {
+    const animTopic = await getSpecTopic("anim");
+    assert.ok(animTopic.includes("anim_clear") && animTopic.includes('view="anim"'), animTopic);
+    const animGlb = join(rootDir, "animated-lid.glb");
+    const animPng = join(rootDir, "animated-storyboard.png");
+    const iter3Reqs = [
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "inspect", arguments: { topic: "anim" } } },
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "eval",
+          arguments: {
+            code: [
+              'units("mm")',
+              'base = box(30, 20, 4, z0=0)',
+              'lid = box(30, 20, 3, z0=4) | pivot((0, -10, 4))',
+              'anim("open", lid, rot=[(0, (0, 0, 0)), (1.5, (95, 0, 0))], interp="smooth")',
+              'assert anim_clear("open", steps=12) >= 0.0',
+            ].join("\n"),
+            out: [animGlb, animPng],
+            scene: true,
+            view: "anim",
+            size: 256,
+          },
+        },
+      },
+      // Regression for Finding #4: `view="anim"` with `scene` omitted (false) must work identically in WASM MCP.
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: {
+          name: "export",
+          arguments: { path: join(rootDir, "animated-no-scene-flag.png"), view: "anim:open@0.75", size: 128 },
+        },
+      },
+    ];
+    const iter3Run = spawnSync(process.execPath, [mcpBin, "--root", rootDir], {
+      input: iter3Reqs.map((r) => JSON.stringify(r)).join("\n") + "\n",
+      encoding: "utf-8",
+    });
+    assert.equal(iter3Run.status, 0, iter3Run.stderr);
+    const [rAnimTopic, rAnimEval, rAnimNoScene] = iter3Run.stdout.trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(rAnimTopic.result.isError, false, rAnimTopic.result.content[0].text);
+    assert.equal(rAnimEval.result.isError, false, rAnimEval.result.content[0].text);
+    assert.equal(rAnimNoScene.result.isError, false, rAnimNoScene.result.content[0].text);
+    assert.equal(rAnimNoScene.result.content[1].type, "image");
+    assert.ok(rAnimEval.result.content[0].text.includes("anims(1): open("), rAnimEval.result.content[0].text);
+    assert.equal(rAnimEval.result.content.length, 2, "storyboard PNG must return inline image");
+    assert.equal(rAnimEval.result.content[1].type, "image");
+    const glbBuf = readFileSync(animGlb);
+    const jsonLen = glbBuf.readUInt32LE(12);
+    const gltf = JSON.parse(glbBuf.subarray(20, 20 + jsonLen).toString("utf-8"));
+    assert.equal(gltf.animations.length, 1);
+    assert.equal(gltf.animations[0].name, "open");
+    assert.equal(gltf.animations[0].channels[0].target.path, "rotation");
+    assert.ok(statSync(animPng).size > 1000);
+  }
+  console.log("PASS 6/6: MCP --root confinement (fail-closed args, frame limit, writes, symlinks, load(), parity, assertions, animation)");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

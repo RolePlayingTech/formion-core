@@ -733,19 +733,42 @@ pub fn write_scene_glb_bytes_with_options(
     unit: Unit,
     opts: crate::instancing::GlbSceneOptions,
 ) -> Result<Vec<u8>, String> {
+    write_scene_glb_bytes_with_options_and_anims(nodes, unit, opts, &[])
+}
+
+/// Like [`write_scene_glb_bytes_with_options`], additionally serializing deterministic rigid and
+/// kinematic [`crate::anim::AnimClip`] channels into core glTF 2.0 `"animations"` (zero extensions).
+pub fn write_scene_glb_bytes_with_options_and_anims(
+    nodes: &[crate::instancing::SceneExportNode<'_>],
+    unit: Unit,
+    opts: crate::instancing::GlbSceneOptions,
+    clips: &[&crate::anim::AnimClip],
+) -> Result<Vec<u8>, String> {
     use crate::instancing::{
         choose_scene_pack_strategy, deduplicate_scene_nodes, partition_spatial_cells,
         ClusterPackFeatures, DedupInstance, ScenePackStrategy,
     };
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::{BTreeMap, HashMap, HashSet};
+
+    let animated_part_targets: HashSet<&str> = clips
+        .iter()
+        .flat_map(|c| {
+            c.tracks
+                .iter()
+                .filter(|t| !t.target_is_group)
+                .map(|t| t.target.as_str())
+        })
+        .collect();
 
     let k = unit.meters_per_unit();
     if nodes.is_empty() {
         return Err("cannot export empty scene to GLB".into());
     }
 
+    // Never deduplicate animated scenes: deduplication re-derives per-node rotation/scale from
+    // shared prototypes, which would conflict with animated channel transforms.
     let (prototypes, instances): (Vec<&std::sync::Arc<PolyMesh>>, Vec<DedupInstance<'_>>) =
-        if opts.deduplicate {
+        if opts.deduplicate && clips.is_empty() {
             let dedup = deduplicate_scene_nodes(nodes);
             (dedup.prototypes, dedup.instances)
         } else {
@@ -994,6 +1017,9 @@ pub fn write_scene_glb_bytes_with_options(
             + (cmax[2] - cmin[2]).powi(2))
         .sqrt();
         let max_grp = group_counts.values().copied().max().unwrap_or(0);
+        let cluster_has_animated = idxs
+            .iter()
+            .any(|&ii| animated_part_targets.contains(instances[ii].name));
         let feats = ClusterPackFeatures {
             instance_count: idxs.len(),
             faces_per_instance: proto.faces.len(),
@@ -1004,12 +1030,13 @@ pub fn write_scene_glb_bytes_with_options(
             has_nonuniform_scale: has_nonunif,
             spatial_spread_ratio: spread_diag / proto_diag,
             same_group_fraction: if idxs.is_empty() { 0.0 } else { max_grp as f64 / idxs.len() as f64 },
-            allow_gpu_instancing: opts.gpu_instancing,
-            preserve_node_names: opts.preserve_node_names,
+            allow_gpu_instancing: opts.gpu_instancing && !cluster_has_animated,
+            preserve_node_names: opts.preserve_node_names || cluster_has_animated,
         };
         proto_strategies[pi] = choose_scene_pack_strategy(&feats);
     }
 
+    let mut part_node_map: HashMap<String, (usize, Vec3)> = HashMap::new();
     let mut emitted_gpu_proto = vec![false; prototypes.len()];
     for inst in &instances {
         let Some(mesh_idx) = proto_to_gltf_mesh[inst.proto_idx] else {
@@ -1019,6 +1046,12 @@ pub fn write_scene_glb_bytes_with_options(
         match strat {
             ScenePackStrategy::Standalone | ScenePackStrategy::DataInstance => {
                 let gtrs = inst.trs.to_gltf_space(opts.yup, k);
+                let base_t = Vec3::new(
+                    inst.trs.translation[0],
+                    inst.trs.translation[1],
+                    inst.trs.translation[2],
+                );
+                let node_idx_before = gltf_nodes.len();
                 push_child_node(
                     emit_trs_node(inst.name, mesh_idx, gtrs),
                     inst.group,
@@ -1027,6 +1060,11 @@ pub fn write_scene_glb_bytes_with_options(
                     &mut group_node_map,
                     &mut group_children,
                 );
+                // `push_child_node` may create missing group nodes first, then appends the part node last.
+                let emitted_idx = gltf_nodes.len().saturating_sub(1);
+                if emitted_idx >= node_idx_before {
+                    part_node_map.entry(inst.name.to_string()).or_insert((emitted_idx, base_t));
+                }
             }
             ScenePackStrategy::GpuInstance | ScenePackStrategy::GpuInstanceSpatialCells => {
                 if emitted_gpu_proto[inst.proto_idx] {
@@ -1169,6 +1207,191 @@ pub fn write_scene_glb_bytes_with_options(
     if gltf_nodes.is_empty() || root_node_indices.is_empty() {
         return Err("scene had no non-empty meshes to export".into());
     }
+
+    // Serialize core glTF 2.0 animations (zero extensions; animation bufferViews omit `target`).
+    let mut gltf_animations: Vec<serde_json::Value> = Vec::new();
+    let mut total_anim_samples = 0usize;
+    for clip in clips {
+        let mut samplers: Vec<serde_json::Value> = Vec::new();
+        let mut channels: Vec<serde_json::Value> = Vec::new();
+        for track in &clip.tracks {
+            let Some((node_idx, base_t)) = (if track.target_is_group {
+                group_node_map.get(&track.target).map(|&gid| (gid, Vec3::ZERO))
+            } else {
+                part_node_map.get(&track.target).copied()
+            }) else {
+                continue;
+            };
+
+            let baked = track.bake();
+            if baked.times.is_empty() {
+                continue;
+            }
+            total_anim_samples = total_anim_samples.saturating_add(baked.times.len());
+            if total_anim_samples > crate::anim::MAX_TOTAL_ANIM_SAMPLES {
+                return Err(format!(
+                    "scene animations exceed maximum baked sample budget ({})",
+                    crate::anim::MAX_TOTAL_ANIM_SAMPLES
+                ));
+            }
+            // Convert timestamps to strictly increasing finite non-negative f32 (glTF 2.0 spec).
+            let mut times_f32: Vec<f32> = Vec::with_capacity(baked.times.len());
+            let mut prev_t: Option<f32> = None;
+            for &t in &baked.times {
+                let mut tf = t as f32;
+                if tf == 0.0 {
+                    tf = 0.0; // canonicalize -0.0 so to_bits() + 1 never becomes negative
+                }
+                if let Some(pt) = prev_t {
+                    if tf <= pt {
+                        tf = f32::from_bits(pt.to_bits().saturating_add(1));
+                    }
+                }
+                if !tf.is_finite() || tf < 0.0 {
+                    return Err(format!(
+                        "animation '{}' contains non-finite, overflowed, or negative f32 timestamp",
+                        clip.name
+                    ));
+                }
+                prev_t = Some(tf);
+                times_f32.push(tf);
+            }
+            let t_min = *times_f32.first().unwrap_or(&0.0);
+            let t_max = *times_f32.last().unwrap_or(&0.0);
+
+            while (bin.len() & 3) != 0 {
+                bin.push(0);
+            }
+            let in_off = bin.len();
+            for &tf in &times_f32 {
+                bin.extend_from_slice(&tf.to_le_bytes());
+            }
+            let in_bv = bviews.len();
+            bviews.push(serde_json::json!({
+                "buffer": 0,
+                "byteOffset": in_off,
+                "byteLength": times_f32.len() * 4
+            }));
+            let in_acc = accessors.len();
+            accessors.push(serde_json::json!({
+                "bufferView": in_bv,
+                "componentType": 5126,
+                "count": times_f32.len(),
+                "type": "SCALAR",
+                "min": [t_min],
+                "max": [t_max]
+            }));
+
+            while (bin.len() & 3) != 0 {
+                bin.push(0);
+            }
+            let out_off = bin.len();
+            let (out_type, out_count, out_blen) = match (&track.channel, &baked.values) {
+                (crate::anim::AnimChannel::Translation, crate::anim::BakedChannelValues::Vec3(vs)) => {
+                    for v in vs {
+                        let wt = Vec3::new(base_t.x + v[0], base_t.y + v[1], base_t.z + v[2]);
+                        let gt = crate::instancing::Trs::from_translation(wt)
+                            .to_gltf_space(opts.yup, k)
+                            .translation;
+                        for &c in &gt {
+                            let cf = c as f32;
+                            if !cf.is_finite() {
+                                return Err(format!("animation '{}' translation overflowed f32", clip.name));
+                            }
+                            bin.extend_from_slice(&cf.to_le_bytes());
+                        }
+                    }
+                    ("VEC3", vs.len(), vs.len() * 12)
+                }
+                (crate::anim::AnimChannel::Scale, crate::anim::BakedChannelValues::Vec3(vs)) => {
+                    for v in vs {
+                        let gs = crate::instancing::Trs {
+                            translation: [0.0; 3],
+                            rotation: [0.0, 0.0, 0.0, 1.0],
+                            scale: *v,
+                        }
+                        .to_gltf_space(opts.yup, 1.0)
+                        .scale;
+                        for &c in &gs {
+                            let cf = c as f32;
+                            if !cf.is_finite() || cf <= 0.0 {
+                                return Err(format!("animation '{}' scale invalid in f32", clip.name));
+                            }
+                            bin.extend_from_slice(&cf.to_le_bytes());
+                        }
+                    }
+                    ("VEC3", vs.len(), vs.len() * 12)
+                }
+                (crate::anim::AnimChannel::Rotation, crate::anim::BakedChannelValues::Quat(qs)) => {
+                    let mut prev_gq: Option<[f64; 4]> = None;
+                    for &q in qs {
+                        let mut gq = crate::instancing::Trs {
+                            translation: [0.0; 3],
+                            rotation: q,
+                            scale: [1.0; 3],
+                        }
+                        .to_gltf_space(opts.yup, 1.0)
+                        .rotation;
+                        // Re-normalize and align hemisphere in glTF space for shortest-path SLERP.
+                        let len = (gq[0] * gq[0] + gq[1] * gq[1] + gq[2] * gq[2] + gq[3] * gq[3]).sqrt();
+                        if len > 1e-18 && len.is_finite() {
+                            let inv = 1.0 / len;
+                            gq = [gq[0] * inv, gq[1] * inv, gq[2] * inv, gq[3] * inv];
+                        } else {
+                            gq = [0.0, 0.0, 0.0, 1.0];
+                        }
+                        if let Some(pq) = prev_gq {
+                            let dot = pq[0] * gq[0] + pq[1] * gq[1] + pq[2] * gq[2] + pq[3] * gq[3];
+                            if dot < 0.0 {
+                                gq = [-gq[0], -gq[1], -gq[2], -gq[3]];
+                            }
+                        }
+                        prev_gq = Some(gq);
+                        for &c in &gq {
+                            bin.extend_from_slice(&(c as f32).to_le_bytes());
+                        }
+                    }
+                    ("VEC4", qs.len(), qs.len() * 16)
+                }
+                _ => continue,
+            };
+            let out_bv = bviews.len();
+            bviews.push(serde_json::json!({
+                "buffer": 0,
+                "byteOffset": out_off,
+                "byteLength": out_blen
+            }));
+            let out_acc = accessors.len();
+            accessors.push(serde_json::json!({
+                "bufferView": out_bv,
+                "componentType": 5126,
+                "count": out_count,
+                "type": out_type
+            }));
+
+            let sampler_idx = samplers.len();
+            samplers.push(serde_json::json!({
+                "input": in_acc,
+                "output": out_acc,
+                "interpolation": if baked.is_step { "STEP" } else { "LINEAR" }
+            }));
+            channels.push(serde_json::json!({
+                "sampler": sampler_idx,
+                "target": {
+                    "node": node_idx,
+                    "path": track.channel.gltf_path()
+                }
+            }));
+        }
+        if !channels.is_empty() {
+            gltf_animations.push(serde_json::json!({
+                "name": clip.name,
+                "channels": channels,
+                "samplers": samplers
+            }));
+        }
+    }
+
     while bin.len() % 4 != 0 { bin.push(0); }
 
     let mut root = serde_json::json!({
@@ -1181,6 +1404,9 @@ pub fn write_scene_glb_bytes_with_options(
         "bufferViews": bviews,
         "buffers": [{"byteLength": bin.len()}]
     });
+    if !gltf_animations.is_empty() {
+        root["animations"] = serde_json::json!(gltf_animations);
+    }
     if !gltf_materials.is_empty() {
         root["materials"] = serde_json::json!(gltf_materials);
     }

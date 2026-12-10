@@ -130,6 +130,7 @@ struct SceneSnapshot {
     instances: BTreeMap<String, Vec<SceneInstance>>,
     scalars: BTreeMap<String, f64>,
     consumed_operands: BTreeSet<String>,
+    animations: BTreeMap<String, crate::anim::AnimClip>,
     last_modified: Option<String>,
     op_counter: u32,
     unit: Unit,
@@ -170,6 +171,7 @@ pub struct Scene {
     instances: BTreeMap<String, Vec<SceneInstance>>,
     scalars: BTreeMap<String, f64>,
     consumed_operands: BTreeSet<String>,
+    animations: BTreeMap<String, crate::anim::AnimClip>,
     last_modified: Option<String>,
     history: Box<SceneHistory>,
     op_counter: u32,
@@ -217,6 +219,7 @@ impl Scene {
             instances: BTreeMap::new(),
             scalars: BTreeMap::new(),
             consumed_operands: BTreeSet::new(),
+            animations: BTreeMap::new(),
             last_modified: None,
             history: Box::new(SceneHistory::default()),
             op_counter: 0,
@@ -506,6 +509,10 @@ impl Scene {
         size: usize,
         view: &str,
     ) -> Result<(), SceneError> {
+        if let Some(bytes) = self.try_render_anim_view_bytes(size, view)? {
+            std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
+            return Ok(());
+        }
         let mesh = self.merged_mesh(part_opt)?;
         crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
     }
@@ -516,19 +523,26 @@ impl Scene {
         crate::render::render_quad_png(&mesh, path, size).map_err(SceneError::OpFailed)
     }
 
-    /// Render a named view (`quad|front|back|right|left|top|iso`) of ALL named parts in the scene combined.
+    /// Render a named view (`quad|front|back|right|left|top|iso|anim...`) of ALL named parts in the scene combined.
     pub fn render_preview_scene_view(&self, path: &Path, size: usize, view: &str) -> Result<(), SceneError> {
+        if let Some(bytes) = self.try_render_anim_view_bytes(size, view)? {
+            std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
+            return Ok(());
+        }
         let mesh = self.merged_scene_mesh()?;
         crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
     }
 
-    /// Render a named view (`quad|front|back|right|left|top|iso`) of a single part (or last modified part) to PNG bytes.
+    /// Render a named view (`quad|front|back|right|left|top|iso|anim...`) of a single part (or last modified part) to PNG bytes.
     pub fn render_preview_view_bytes(
         &self,
         part_opt: Option<&str>,
         size: usize,
         view: &str,
     ) -> Result<Vec<u8>, SceneError> {
+        if let Some(bytes) = self.try_render_anim_view_bytes(size, view)? {
+            return Ok(bytes);
+        }
         let mesh = self.merged_mesh(part_opt)?;
         crate::render::render_view_png_bytes(&mesh, size, view).map_err(SceneError::OpFailed)
     }
@@ -539,10 +553,67 @@ impl Scene {
         crate::render::render_quad_png_bytes(&mesh, size).map_err(SceneError::OpFailed)
     }
 
-    /// Render a named view (`quad|front|back|right|left|top|iso`) of ALL named parts in the scene to PNG bytes.
+    /// Render a named view (`quad|front|back|right|left|top|iso|anim...`) of ALL named parts in the scene to PNG bytes.
     pub fn render_preview_scene_view_bytes(&self, size: usize, view: &str) -> Result<Vec<u8>, SceneError> {
+        if let Some(bytes) = self.try_render_anim_view_bytes(size, view)? {
+            return Ok(bytes);
+        }
         let mesh = self.merged_scene_mesh()?;
         crate::render::render_view_png_bytes(&mesh, size, view).map_err(SceneError::OpFailed)
+    }
+
+    /// If `view` starts with `anim` (`anim`, `anim@0.5`, `anim:open`, `anim:open:front`, `anim:open@0.5`),
+    /// render either a 4-frame motion storyboard or a single animated frame at timestamp `t`.
+    fn try_render_anim_view_bytes(&self, size: usize, view: &str) -> Result<Option<Vec<u8>>, SceneError> {
+        let trimmed = view.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if !(lower == "anim" || lower.starts_with("anim:") || lower.starts_with("anim@")) {
+            return Ok(None);
+        }
+        let rest = &trimmed[4..];
+        let (spec_part, time_opt) = if let Some((lhs, t_str)) = rest.split_once('@') {
+            let t: f64 = t_str.trim().parse().map_err(|_| {
+                SceneError::OpFailed(format!("invalid animation timestamp '@{t_str}' in view '{view}'"))
+            })?;
+            if !t.is_finite() || t < 0.0 {
+                return Err(SceneError::OpFailed(format!(
+                    "animation timestamp must be finite and >= 0 (got {t})"
+                )));
+            }
+            (lhs, Some(t))
+        } else {
+            (rest, None)
+        };
+        let mut clip_name: Option<&str> = None;
+        let mut cam_name = "iso";
+        if let Some(after_colon) = spec_part.strip_prefix(':') {
+            let mut segs = after_colon.split(':');
+            if let Some(first) = segs.next().filter(|s| !s.is_empty()) {
+                clip_name = Some(first);
+            }
+            if let Some(second) = segs.next().filter(|s| !s.is_empty()) {
+                cam_name = second;
+            }
+            if segs.next().is_some() {
+                return Err(SceneError::OpFailed(format!(
+                    "invalid animation view '{view}' (expected anim[:clip[:cam]][@time])"
+                )));
+            }
+        } else if !spec_part.is_empty() {
+            return Err(SceneError::OpFailed(format!(
+                "invalid animation view '{view}' (expected anim[:clip[:cam]][@time])"
+            )));
+        }
+
+        if let Some(t) = time_opt {
+            let mesh = self.merged_scene_mesh_at(clip_name, t)?;
+            let png = crate::render::render_view_png_bytes(&mesh, size, cam_name)
+                .map_err(SceneError::OpFailed)?;
+            Ok(Some(png))
+        } else {
+            let png = self.render_storyboard_png_bytes(clip_name, size, 4, cam_name)?;
+            Ok(Some(png))
+        }
     }
 
     pub fn export_blueprint_svg(&self, path: &Path, part_opt: Option<&str>) -> Result<(), SceneError> {
@@ -668,13 +739,20 @@ impl Scene {
             });
         }
         // Deduplication re-derives each node's transform from a shared prototype, which would move
-        // the node origin off the pivot that was asked for, so a scene that uses pivots keeps one
-        // mesh per part. Explicit `inst(...)` instances still share their prototype.
+        // the node origin off the pivot or animated target that was asked for, so a scene that uses
+        // pivots or animations keeps one mesh node per part. Explicit `inst(...)` instances still share their prototype.
         let mut opts = opts;
-        if self.export_settings.pivot != crate::mesh::Pivot::Origin || self.parts.values().any(|e| e.mesh.pivot.is_some()) {
+        if self.export_settings.pivot != crate::mesh::Pivot::Origin
+            || self.parts.values().any(|e| e.mesh.pivot.is_some())
+            || !self.animations.is_empty()
+        {
             opts.deduplicate = false;
         }
-        let glb = crate::export::write_scene_glb_bytes_with_options(&nodes, self.unit, opts)
+        if !self.animations.is_empty() {
+            opts.preserve_node_names = true;
+        }
+        let clips: Vec<&crate::anim::AnimClip> = self.animations.values().collect();
+        let glb = crate::export::write_scene_glb_bytes_with_options_and_anims(&nodes, self.unit, opts, &clips)
             .map_err(SceneError::OpFailed)?;
         let extras: Vec<(&str, serde_json::Value)> = self
             .parts
@@ -880,6 +958,7 @@ impl Scene {
             instances: self.instances.clone(),
             scalars: self.scalars.clone(),
             consumed_operands: self.consumed_operands.clone(),
+            animations: self.animations.clone(),
             last_modified: self.last_modified.clone(),
             op_counter: self.op_counter,
             unit: self.unit,
@@ -894,6 +973,7 @@ impl Scene {
         self.instances = snap.instances;
         self.scalars = snap.scalars;
         self.consumed_operands = snap.consumed_operands;
+        self.animations = snap.animations;
         self.last_modified = snap.last_modified;
         self.op_counter = snap.op_counter;
         self.unit = snap.unit;
@@ -1259,6 +1339,7 @@ impl Scene {
         self.part_groups.remove(name);
         self.consumed_operands.remove(name);
         if removed_part || removed_inst {
+            self.prune_dangling_anim_tracks();
             if self.last_modified.as_deref() == Some(name) {
                 self.last_modified = self.parts.keys().next_back().cloned();
             }
@@ -1299,13 +1380,525 @@ impl Scene {
         if !found {
             return Err(SceneError::UnknownPart(name.to_string(), self.part_list_str()));
         }
+        self.prune_dangling_anim_tracks();
         self.revision += 1;
         Ok(())
+    }
+
+    fn prune_dangling_anim_tracks(&mut self) {
+        if self.animations.is_empty() {
+            return;
+        }
+        let mut to_remove_clips = Vec::new();
+        let existing_parts: std::collections::HashSet<String> =
+            self.parts.keys().cloned().collect();
+        let mut live_groups: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for g in self.part_groups.values() {
+            for p in crate::anim::ancestor_group_paths(g) {
+                live_groups.insert(p);
+            }
+        }
+        for inst in self.instances.values().flatten() {
+            if let Some(ref g) = inst.group {
+                for p in crate::anim::ancestor_group_paths(g) {
+                    live_groups.insert(p);
+                }
+            }
+        }
+        for (cname, clip) in &mut self.animations {
+            clip.tracks.retain(|t| {
+                if t.target_is_group {
+                    live_groups.contains(&t.target)
+                } else {
+                    existing_parts.contains(&t.target)
+                }
+            });
+            if clip.tracks.is_empty() {
+                to_remove_clips.push(cname.clone());
+            }
+        }
+        for cname in to_remove_clips {
+            self.animations.remove(&cname);
+        }
     }
 
     /// Look up the hierarchical group path assigned to a named part, if any.
     pub fn part_group(&self, name: &str) -> Option<&str> {
         self.part_groups.get(name).map(String::as_str)
+    }
+
+    /// True if `path` matches an existing group node (exact match or ancestor prefix of any assigned group).
+    pub fn has_group(&self, path: &str) -> bool {
+        let clean: String = path
+            .split('/')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("/");
+        if clean.is_empty() {
+            return false;
+        }
+        let prefix = format!("{clean}/");
+        self.part_groups
+            .values()
+            .any(|g| g == &clean || g.starts_with(&prefix))
+            || self.instances.values().flatten().any(|inst| {
+                inst.group
+                    .as_deref()
+                    .is_some_and(|g| g == clean || g.starts_with(&prefix))
+            })
+    }
+
+    /// Return all named animation clips stored in this scene.
+    pub fn animations(&self) -> &BTreeMap<String, crate::anim::AnimClip> {
+        &self.animations
+    }
+
+    /// Add or replace an animation track in `clip_name` (validates target exists as a part or group).
+    /// Returns the updated clip duration in seconds.
+    pub fn add_anim_track(
+        &mut self,
+        clip_name: &str,
+        mut track: crate::anim::AnimTrack,
+    ) -> Result<f64, SceneError> {
+        let clip_name = clip_name.trim();
+        if clip_name.is_empty() {
+            return Err(SceneError::OpFailed("animation clip name must not be empty".into()));
+        }
+        let is_part = !track.target_is_group && self.parts.contains_key(&track.target);
+        if is_part {
+            track.target_is_group = false;
+        } else {
+            let clean_group: String = track
+                .target
+                .split('/')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("/");
+            if self.has_group(&clean_group) {
+                track.target = clean_group;
+                track.target_is_group = true;
+            } else {
+                return Err(SceneError::OpFailed(format!(
+                    "unknown animation target '{}' (must name an existing part [{}] or group path)",
+                    track.target,
+                    self.part_list_str()
+                )));
+            }
+        }
+        // Enforce total scene baked-sample budget before committing.
+        let existing_total: usize = self
+            .animations
+            .values()
+            .flat_map(|c| c.tracks.iter())
+            .filter(|t| {
+                !(t.target == track.target
+                    && t.target_is_group == track.target_is_group
+                    && t.channel == track.channel)
+            })
+            .map(crate::anim::AnimTrack::estimated_baked_samples)
+            .sum();
+        if existing_total.saturating_add(track.estimated_baked_samples())
+            > crate::anim::MAX_TOTAL_ANIM_SAMPLES
+        {
+            return Err(SceneError::OpFailed(format!(
+                "scene animations exceed maximum baked sample budget ({})",
+                crate::anim::MAX_TOTAL_ANIM_SAMPLES
+            )));
+        }
+        if !self.animations.contains_key(clip_name)
+            && self.animations.len() >= crate::anim::MAX_ANIM_CLIPS
+        {
+            return Err(SceneError::OpFailed(format!(
+                "scene exceeds maximum animation clip limit ({})",
+                crate::anim::MAX_ANIM_CLIPS
+            )));
+        }
+        let clip = self
+            .animations
+            .entry(clip_name.to_string())
+            .or_insert_with(|| crate::anim::AnimClip {
+                name: clip_name.to_string(),
+                tracks: Vec::new(),
+            });
+        clip.upsert_track(track).map_err(SceneError::OpFailed)?;
+        let dur = clip.duration();
+        self.revision += 1;
+        Ok(dur)
+    }
+
+    fn resolve_anim_clip(&self, clip_name: Option<&str>) -> Result<&crate::anim::AnimClip, SceneError> {
+        if let Some(name) = clip_name.filter(|s| !s.trim().is_empty()) {
+            self.animations.get(name).ok_or_else(|| {
+                let avail = if self.animations.is_empty() {
+                    "none".to_string()
+                } else {
+                    self.animations.keys().cloned().collect::<Vec<_>>().join(", ")
+                };
+                SceneError::OpFailed(format!(
+                    "unknown animation clip '{name}' (available: {avail})"
+                ))
+            })
+        } else {
+            self.animations.values().next().ok_or_else(|| {
+                SceneError::OpFailed("scene has no animations (define one with `anim(...)`)".into())
+            })
+        }
+    }
+
+    /// Evaluate the animated scene at timestamp `t` (seconds) and return a static posed `Scene`.
+    pub fn scene_at(&self, clip_name: Option<&str>, t: f64) -> Result<Scene, SceneError> {
+        if !t.is_finite() || t < 0.0 {
+            return Err(SceneError::OpFailed(format!(
+                "animation time must be finite and >= 0 (got {t})"
+            )));
+        }
+        let clip = self.resolve_anim_clip(clip_name)?;
+        let baked = clip.bake_all();
+        let deltas = crate::anim::evaluate_baked_at(&baked, t);
+
+        let mut out = Scene::new();
+        out.strict_manifold = false;
+        out.max_faces_per_part = 0;
+        out.unit = self.unit;
+        out.export_settings = self.export_settings;
+        out.allow_fs_import = self.allow_fs_import;
+        out.fs_import_root = self.fs_import_root.clone();
+        out.fs_import_roots = self.fs_import_roots.clone();
+        out.max_statements = self.max_statements;
+
+        for (name, entry) in &self.parts {
+            let pivot = crate::export_opts::effective_pivot(&entry.mesh, &self.export_settings);
+            let part_delta = deltas.parts.get(name.as_str()).copied();
+            let anc_deltas: Vec<Trs> = self
+                .part_groups
+                .get(name)
+                .map(|g| {
+                    crate::anim::ancestor_group_paths(g)
+                        .into_iter()
+                        .filter_map(|p| deltas.groups.get(p.as_str()).copied())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let posed = crate::anim::apply_pose_to_mesh(&entry.mesh, pivot, part_delta, &anc_deltas);
+            out.set_part(name.clone(), posed)?;
+            if let Some(grp) = self.part_groups.get(name) {
+                out.part_groups.insert(name.clone(), grp.clone());
+            }
+            if self.consumed_operands.contains(name) {
+                out.consumed_operands.insert(name.clone());
+            }
+        }
+        for inst_list in self.instances.values() {
+            for inst in inst_list {
+                let mut world = inst.trs.transform_mesh(&inst.mesh);
+                if let Some(ref g) = inst.group {
+                    for p in crate::anim::ancestor_group_paths(g) {
+                        if let Some(&anc) = deltas.groups.get(p.as_str()) {
+                            if !anc.is_identity() {
+                                world = anc.transform_mesh(&world);
+                            }
+                        }
+                    }
+                }
+                let mut name = inst.name.clone();
+                let mut suffix = 2usize;
+                while out.parts.contains_key(&name) {
+                    name = format!("{}_{suffix}", inst.name);
+                    suffix += 1;
+                }
+                out.set_part(name.clone(), world)?;
+                if let Some(ref g) = inst.group {
+                    out.part_groups.insert(name, g.clone());
+                }
+            }
+        }
+        if let Some(last) = self.last_part_name() {
+            out.last_modified = Some(last.to_string());
+        }
+        out.strict_manifold = self.strict_manifold;
+        out.max_faces_per_part = self.max_faces_per_part;
+        Ok(out)
+    }
+
+    /// Evaluate and combine ALL scene parts and instances at animation timestamp `t` (seconds).
+    pub fn merged_scene_mesh_at(&self, clip_name: Option<&str>, t: f64) -> Result<PolyMesh, SceneError> {
+        if !t.is_finite() || t < 0.0 {
+            return Err(SceneError::OpFailed(format!(
+                "animation time must be finite and >= 0 (got {t})"
+            )));
+        }
+        let clip = self.resolve_anim_clip(clip_name)?;
+        let baked = clip.bake_all();
+        self.merged_scene_mesh_with_baked(&baked, t)
+    }
+
+    fn merged_scene_mesh_with_baked(
+        &self,
+        baked: &[(&str, bool, crate::anim::AnimChannel, crate::anim::BakedTrack)],
+        t: f64,
+    ) -> Result<PolyMesh, SceneError> {
+        if self.parts.is_empty() && self.instances.is_empty() {
+            return Err(SceneError::EmptyScene);
+        }
+        let deltas = crate::anim::evaluate_baked_at(baked, t);
+        let mut out: Option<PolyMesh> = None;
+        for (name, entry) in &self.parts {
+            let pivot = crate::export_opts::effective_pivot(&entry.mesh, &self.export_settings);
+            let part_delta = deltas.parts.get(name.as_str()).copied();
+            let anc_deltas: Vec<Trs> = self
+                .part_groups
+                .get(name)
+                .map(|g| {
+                    crate::anim::ancestor_group_paths(g)
+                        .into_iter()
+                        .filter_map(|p| deltas.groups.get(p.as_str()).copied())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let posed = crate::anim::apply_pose_to_mesh(&entry.mesh, pivot, part_delta, &anc_deltas);
+            match &mut out {
+                None => out = Some(posed),
+                Some(acc) => acc.append_mesh(&posed),
+            }
+        }
+        for inst_list in self.instances.values() {
+            for inst in inst_list {
+                let mut world = inst.trs.transform_mesh(&inst.mesh);
+                if let Some(ref g) = inst.group {
+                    for p in crate::anim::ancestor_group_paths(g) {
+                        if let Some(&anc) = deltas.groups.get(p.as_str()) {
+                            if !anc.is_identity() {
+                                world = anc.transform_mesh(&world);
+                            }
+                        }
+                    }
+                }
+                match &mut out {
+                    None => out = Some(world),
+                    Some(acc) => acc.append_mesh(&world),
+                }
+            }
+        }
+        out.ok_or(SceneError::EmptyScene)
+    }
+
+    /// Render a multi-frame animation storyboard PNG (`frames` in 1..=8) with a shared swept camera.
+    pub fn render_storyboard_png_bytes(
+        &self,
+        clip_name: Option<&str>,
+        size: usize,
+        frames: usize,
+        cam: &str,
+    ) -> Result<Vec<u8>, SceneError> {
+        let clip = self.resolve_anim_clip(clip_name)?;
+        let baked = clip.bake_all();
+        let dur = clip.duration();
+        let n = frames.clamp(1, 8);
+        let mut frame_meshes: Vec<(String, PolyMesh)> = Vec::with_capacity(n);
+        for i in 0..n {
+            let t = if n <= 1 || dur <= 1e-12 {
+                0.0
+            } else {
+                dur * (i as f64) / ((n - 1) as f64)
+            };
+            let label = format!("T={t:.2}S");
+            let mesh = self.merged_scene_mesh_with_baked(&baked, t)?;
+            frame_meshes.push((label, mesh));
+        }
+        crate::render::render_storyboard_png_bytes(&frame_meshes, size, cam)
+            .map_err(SceneError::OpFailed)
+    }
+
+    /// Check dynamic pairwise clearance across an entire animation clip (`0..=duration` + exact keyframes).
+    /// When `pair` is `None`, checks every active part and instance pair involving at least one animated node.
+    pub fn anim_clearance(
+        &self,
+        clip_name: Option<&str>,
+        pair: Option<(&str, &str)>,
+        steps: usize,
+    ) -> Result<crate::anim::AnimClearanceReport, SceneError> {
+        let clip = self.resolve_anim_clip(clip_name)?;
+        let (part_targets, group_targets) = clip.typed_targets();
+        let baked = clip.bake_all();
+        let times = crate::anim::sample_clip_times(clip, steps);
+
+        struct AnimPartInfo {
+            name: String,
+            mesh: PolyMesh,
+            pivot: Vec3,
+            ancestors: Vec<String>,
+            is_instance: bool,
+            is_animated: bool,
+        }
+
+        let is_valid_solid_mesh = |m: &PolyMesh| -> bool {
+            !m.faces.is_empty() && !m.verts.is_empty() && m.verts.iter().all(|v| v.is_finite())
+        };
+
+        let mut parts_info: Vec<AnimPartInfo> = Vec::new();
+        if let Some((a, b)) = pair {
+            let ma = self.get_part(a)?;
+            let mb = self.get_part(b)?;
+            for (nm, m) in [(a, ma), (b, mb)] {
+                if !is_valid_solid_mesh(m) {
+                    return Err(SceneError::OpFailed(format!(
+                        "anim_clear: part '{nm}' is empty or contains non-finite vertices"
+                    )));
+                }
+                let ancestors = self
+                    .part_groups
+                    .get(nm)
+                    .map(|g| crate::anim::ancestor_group_paths(g))
+                    .unwrap_or_default();
+                let is_animated = part_targets.contains(nm)
+                    || ancestors.iter().any(|g| group_targets.contains(g.as_str()));
+                parts_info.push(AnimPartInfo {
+                    name: nm.to_string(),
+                    mesh: (**m).clone(),
+                    pivot: crate::export_opts::effective_pivot(m, &self.export_settings),
+                    ancestors,
+                    is_instance: false,
+                    is_animated,
+                });
+            }
+        } else {
+            for (nm, entry) in &self.parts {
+                if self.consumed_operands.contains(nm) || !is_valid_solid_mesh(&entry.mesh) {
+                    continue;
+                }
+                let ancestors = self
+                    .part_groups
+                    .get(nm)
+                    .map(|g| crate::anim::ancestor_group_paths(g))
+                    .unwrap_or_default();
+                let is_animated = part_targets.contains(nm.as_str())
+                    || ancestors.iter().any(|g| group_targets.contains(g.as_str()));
+                parts_info.push(AnimPartInfo {
+                    name: nm.clone(),
+                    mesh: (*entry.mesh).clone(),
+                    pivot: crate::export_opts::effective_pivot(&entry.mesh, &self.export_settings),
+                    ancestors,
+                    is_instance: false,
+                    is_animated,
+                });
+            }
+            for inst_list in self.instances.values() {
+                for inst in inst_list {
+                    let world = inst.trs.transform_mesh(&inst.mesh);
+                    if !is_valid_solid_mesh(&world) {
+                        continue;
+                    }
+                    let ancestors = inst
+                        .group
+                        .as_deref()
+                        .map(crate::anim::ancestor_group_paths)
+                        .unwrap_or_default();
+                    let is_animated = ancestors.iter().any(|g| group_targets.contains(g.as_str()));
+                    parts_info.push(AnimPartInfo {
+                        name: inst.name.clone(),
+                        mesh: world,
+                        pivot: Vec3::ZERO,
+                        ancestors,
+                        is_instance: true,
+                        is_animated,
+                    });
+                }
+            }
+        }
+
+        let mut min_clear = f64::INFINITY;
+        let mut worst_time = 0.0;
+        let mut worst_pair = (String::new(), String::new());
+        let mut witness = [0.0; 3];
+        let mut any_pair_checked = false;
+
+        for (step_idx, &t) in times.iter().enumerate() {
+            let deltas = crate::anim::evaluate_baked_at(&baked, t);
+            let posed: Vec<std::borrow::Cow<'_, PolyMesh>> = parts_info
+                .iter()
+                .map(|p| {
+                    if !p.is_animated {
+                        std::borrow::Cow::Borrowed(&p.mesh)
+                    } else {
+                        let pd = if p.is_instance {
+                            None
+                        } else {
+                            deltas.parts.get(p.name.as_str()).copied()
+                        };
+                        let ad: Vec<Trs> = p
+                            .ancestors
+                            .iter()
+                            .filter_map(|g| deltas.groups.get(g.as_str()).copied())
+                            .collect();
+                        std::borrow::Cow::Owned(crate::anim::apply_pose_to_mesh(
+                            &p.mesh, p.pivot, pd, &ad,
+                        ))
+                    }
+                })
+                .collect();
+            let aabbs: Vec<crate::math::Aabb> = posed.iter().map(|m| m.aabb()).collect();
+
+            for i in 0..parts_info.len() {
+                for j in (i + 1)..parts_info.len() {
+                    if pair.is_none() && !parts_info[i].is_animated && !parts_info[j].is_animated {
+                        continue;
+                    }
+                    any_pair_checked = true;
+                    // Strict `>` guarantees overlapping AABBs (`d2 == 0.0`) are NEVER skipped even after
+                    // an earlier flush contact sets `min_clear = 0.0`.
+                    if min_clear.is_finite() && aabbs[i].is_valid() && aabbs[j].is_valid() {
+                        let dx = (aabbs[i].min.x - aabbs[j].max.x)
+                            .max(aabbs[j].min.x - aabbs[i].max.x)
+                            .max(0.0);
+                        let dy = (aabbs[i].min.y - aabbs[j].max.y)
+                            .max(aabbs[j].min.y - aabbs[i].max.y)
+                            .max(0.0);
+                        let dz = (aabbs[i].min.z - aabbs[j].max.z)
+                            .max(aabbs[j].min.z - aabbs[i].max.z)
+                            .max(0.0);
+                        if dx * dx + dy * dy + dz * dz > min_clear * min_clear {
+                            continue;
+                        }
+                    }
+                    let rep = crate::spatial::clearance(posed[i].as_ref(), posed[j].as_ref());
+                    let mid = [
+                        0.5 * (rep.closest_a[0] + rep.closest_b[0]),
+                        0.5 * (rep.closest_a[1] + rep.closest_b[1]),
+                        0.5 * (rep.closest_a[2] + rep.closest_b[2]),
+                    ];
+                    if rep.intersecting {
+                        return Ok(crate::anim::AnimClearanceReport {
+                            clear: false,
+                            min_clearance: -1.0,
+                            worst_time: t,
+                            worst_pair: (parts_info[i].name.clone(), parts_info[j].name.clone()),
+                            witness_point: mid,
+                            steps_evaluated: step_idx + 1,
+                        });
+                    }
+                    if rep.min_distance.is_finite() && rep.min_distance < min_clear {
+                        min_clear = rep.min_distance;
+                        worst_time = t;
+                        worst_pair = (parts_info[i].name.clone(), parts_info[j].name.clone());
+                        witness = mid;
+                    }
+                }
+            }
+        }
+
+        if !any_pair_checked || !min_clear.is_finite() {
+            min_clear = 0.0;
+        }
+        Ok(crate::anim::AnimClearanceReport {
+            clear: true,
+            min_clearance: min_clear,
+            worst_time,
+            worst_pair,
+            witness_point: witness,
+            steps_evaluated: times.len(),
+        })
     }
 
     /// Register a lightweight instanced set sharing ONE `Arc<PolyMesh>` prototype across `transforms`.
@@ -1829,6 +2422,14 @@ impl Scene {
         }
         if !warnings.is_empty() {
             lines.push(format!("WARN: {}", warnings.join(" | ")));
+        }
+        if !self.animations.is_empty() {
+            let anim_desc: Vec<String> = self
+                .animations
+                .values()
+                .map(|c| format!("{}(dur={:.2}s, tracks={})", c.name, c.duration(), c.tracks.len()))
+                .collect();
+            lines.push(format!("anims({}): {}", self.animations.len(), anim_desc.join(", ")));
         }
         for note in &self.query_notes {
             lines.push(format!("query: {note}"));

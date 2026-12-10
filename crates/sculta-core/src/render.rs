@@ -691,25 +691,54 @@ impl Framebuffer {
         }
     }
 
-    fn draw_label(&mut self, mut x: i32, y: i32, text: &str) {
+    fn draw_label(&mut self, mut x: i32, y: i32, text: &str, vp: (i32, i32, i32, i32)) {
         for ch in text.bytes() {
-            let glyph: [u8; 5] = match ch {
+            let glyph: [u8; 5] = match ch.to_ascii_uppercase() {
                 b'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
                 b'B' => [0b110, 0b101, 0b110, 0b101, 0b110],
                 b'C' => [0b011, 0b100, 0b100, 0b100, 0b011],
+                b'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
                 b'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
                 b'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
                 b'G' => [0b011, 0b100, 0b101, 0b101, 0b011],
                 b'H' => [0b101, 0b101, 0b111, 0b101, 0b101],
                 b'I' => [0b111, 0b010, 0b010, 0b010, 0b111],
+                b'J' => [0b001, 0b001, 0b001, 0b101, 0b010],
                 b'K' => [0b101, 0b101, 0b110, 0b101, 0b101],
                 b'L' => [0b100, 0b100, 0b100, 0b100, 0b111],
+                b'M' => [0b101, 0b111, 0b101, 0b101, 0b101],
                 b'N' => [0b101, 0b111, 0b111, 0b101, 0b101],
                 b'O' => [0b111, 0b101, 0b101, 0b101, 0b111],
                 b'P' => [0b110, 0b101, 0b110, 0b100, 0b100],
+                b'Q' => [0b010, 0b101, 0b101, 0b111, 0b011],
                 b'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
                 b'S' => [0b011, 0b100, 0b010, 0b001, 0b110],
                 b'T' => [0b111, 0b010, 0b010, 0b010, 0b010],
+                b'U' => [0b101, 0b101, 0b101, 0b101, 0b111],
+                b'V' => [0b101, 0b101, 0b101, 0b101, 0b010],
+                b'W' => [0b101, 0b101, 0b101, 0b111, 0b101],
+                b'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
+                b'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
+                b'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
+                b'0' => [0b111, 0b101, 0b101, 0b101, 0b111],
+                b'1' => [0b010, 0b110, 0b010, 0b010, 0b111],
+                b'2' => [0b110, 0b001, 0b010, 0b100, 0b111],
+                b'3' => [0b110, 0b001, 0b010, 0b001, 0b110],
+                b'4' => [0b101, 0b101, 0b111, 0b001, 0b001],
+                b'5' => [0b111, 0b100, 0b110, 0b001, 0b110],
+                b'6' => [0b011, 0b100, 0b111, 0b101, 0b111],
+                b'7' => [0b111, 0b001, 0b010, 0b010, 0b010],
+                b'8' => [0b111, 0b101, 0b111, 0b101, 0b111],
+                b'9' => [0b111, 0b101, 0b111, 0b001, 0b110],
+                b'.' => [0b000, 0b000, 0b000, 0b000, 0b010],
+                b'-' => [0b000, 0b000, 0b111, 0b000, 0b000],
+                b'+' => [0b000, 0b010, 0b111, 0b010, 0b000],
+                b'=' => [0b000, 0b111, 0b000, 0b111, 0b000],
+                b':' => [0b000, 0b010, 0b000, 0b010, 0b000],
+                b'/' => [0b001, 0b001, 0b010, 0b100, 0b100],
+                b'%' => [0b101, 0b001, 0b010, 0b100, 0b101],
+                b'(' => [0b010, 0b100, 0b100, 0b100, 0b010],
+                b')' => [0b010, 0b001, 0b001, 0b001, 0b010],
                 _ => [0; 5],
             };
             for (row, &bits) in glyph.iter().enumerate() {
@@ -717,7 +746,11 @@ impl Framebuffer {
                     if (bits >> (2 - col)) & 1 != 0 {
                         for dy in 0..2 {
                             for dx in 0..2 {
-                                self.set_px(x + col * 2 + dx, y + row as i32 * 2 + dy, 70, 82, 102);
+                                let px = x + col * 2 + dx;
+                                let py = y + row as i32 * 2 + dy;
+                                if px >= vp.0 && px < vp.2 && py >= vp.1 && py < vp.3 {
+                                    self.set_px(px, py, 70, 82, 102);
+                                }
                             }
                         }
                     }
@@ -786,33 +819,23 @@ pub fn render_camera_png_bytes(mesh: &PolyMesh, camera: &Camera) -> Result<Vec<u
         &[("", frame.axes, vp)], false, Some(&frame))
 }
 
-fn render_framebuffer(
-    mesh: &PolyMesh,
-    width: usize,
-    height: usize,
-    views: &[ViewSpec<'_>],
-    draw_crosshairs: bool,
-    frame: Option<&Frame>,
-) -> Result<Vec<u8>, String> {
-    if frame.is_none() && (mesh.faces.is_empty() || mesh.verts.is_empty()) {
-        return Err("cannot render empty mesh".into());
-    }
-    if !mesh.verts.iter().all(|v| v.is_finite()) {
-        return Err("mesh contains non-finite vertex coordinates".into());
-    }
+struct RenderTri {
+    verts: [usize; 3],
+    face_n: Vec3,
+    corner_n: [Vec3; 3],
+    is_smooth: bool,
+    base: [f32; 3],
+    emissive: [f32; 3],
+    alpha: f32,
+    double_sided: bool,
+}
 
-    // Pre-extract indexed triangles with face + corner normals & base colors (avoids re-projecting shared verts per face)
-    struct RenderTri {
-        verts: [usize; 3],
-        face_n: Vec3,
-        corner_n: [Vec3; 3],
-        is_smooth: bool,
-        base: [f32; 3],
-        emissive: [f32; 3],
-        alpha: f32,
-        double_sided: bool,
-    }
+struct PreparedRenderMesh {
+    tris: Vec<RenderTri>,
+    feature_edges: Vec<(usize, usize)>,
+}
 
+fn prepare_render_mesh(mesh: &PolyMesh, wireframe_all: bool) -> PreparedRenderMesh {
     let corner_normals = if mesh.smooth_angle_deg.is_some() {
         Some(mesh.compute_corner_normals_flat())
     } else {
@@ -821,7 +844,6 @@ fn render_framebuffer(
 
     let mut tris: Vec<RenderTri> = Vec::with_capacity(mesh.faces.len() * 2);
     let mut face_normals: Vec<Vec3> = Vec::with_capacity(mesh.faces.len());
-    let mut face_translucent: Vec<bool> = Vec::with_capacity(mesh.faces.len());
     let mut edge_runs: Vec<(u64, u32)> = Vec::with_capacity(mesh.faces.len() * 4);
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = mesh.face_normal(fi);
@@ -830,7 +852,6 @@ fn render_framebuffer(
             if let Some(mat) = mesh.materials.get(f.mat_id as usize) {
                 let raw_a = mat.color[3].clamp(0.0, 1.0);
                 let trans = mat.transmission.clamp(0.0, 1.0);
-                // Show transmissive glass/water as translucent in the software preview too.
                 let eff_a = if trans > 1e-4 && raw_a >= 0.995 {
                     (1.0 - 0.72 * trans).clamp(0.12, 0.95)
                 } else {
@@ -863,9 +884,8 @@ fn render_framebuffer(
             }
         }
         let is_trans = alpha < 0.995;
-        face_translucent.push(is_trans);
         let nv_f = f.verts.len();
-        if !is_trans {
+        if !is_trans || wireframe_all {
             for i in 0..nv_f {
                 let u = f.verts[i];
                 let v = f.verts[(i + 1) % nv_f];
@@ -913,9 +933,7 @@ fn render_framebuffer(
             }
         }
     }
-    let _ = &face_translucent;
 
-    // Collect crisp feature edges (respecting smooth_angle_deg so smooth curved surfaces stay clean)
     edge_runs.sort_unstable_by_key(|&(k, _)| k);
     let edge_angle_deg = mesh.smooth_angle_deg.map(|a| a.clamp(22.0, 89.0)).unwrap_or(22.0);
     let cos_thresh = edge_angle_deg.to_radians().cos();
@@ -927,7 +945,7 @@ fn render_framebuffer(
         while ej < edge_runs.len() && edge_runs[ej].0 == key {
             ej += 1;
         }
-        let is_sharp = if ej - ei != 2 {
+        let is_sharp = if wireframe_all || ej - ei != 2 {
             true
         } else {
             let n0 = face_normals[edge_runs[ei].1 as usize];
@@ -940,7 +958,194 @@ fn render_framebuffer(
         ei = ej;
     }
 
-    // Reusable per-view projected vertex buffer (each vertex projected ONCE per view)
+    PreparedRenderMesh { tris, feature_edges }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shared rasterization helper across quad views, free camera, and animation storyboards"
+)]
+fn rasterize_prepared_into_vp(
+    fb: &mut Framebuffer,
+    mesh: &PolyMesh,
+    prep: &PreparedRenderMesh,
+    proj_verts: &mut [[f32; 3]],
+    label: &str,
+    cam: &OrthoCam,
+    vp: (i32, i32, i32, i32),
+    bounds_override: Option<(f64, f64, f64, f64, f64, f64)>,
+    frame: Option<&Frame>,
+) -> Result<(), String> {
+    let ssao_vp = if let Some(frame) = frame {
+        for (dst, &p) in proj_verts.iter_mut().zip(&mesh.verts) {
+            let [x, y, d] = frame.project(p);
+            *dst = [x as f32, y as f32, frame.buffer_depth(d) as f32];
+        }
+        vp
+    } else {
+        let vpw = (vp.2 - vp.0) as f64;
+        let vph = (vp.3 - vp.1) as f64;
+        let (u_min, u_max, v_min, v_max, d_min, d_max) =
+            bounds_override.unwrap_or_else(|| project_view_bounds(&mesh.verts, cam));
+        let u_delta = u_max - u_min;
+        let v_delta = v_max - v_min;
+        let d_delta = d_max - d_min;
+        if !u_min.is_finite()
+            || !u_max.is_finite()
+            || !v_min.is_finite()
+            || !v_max.is_finite()
+            || !d_min.is_finite()
+            || !d_max.is_finite()
+            || !u_delta.is_finite()
+            || !v_delta.is_finite()
+            || !d_delta.is_finite()
+        {
+            return Err("mesh contains non-finite vertex coordinates".into());
+        }
+        let u_mid = 0.5 * (u_min + u_max);
+        let v_mid = 0.5 * (v_min + v_max);
+        let u_span = u_delta.max(1e-4);
+        let v_span = v_delta.max(1e-4);
+        let d_span = d_delta.max(1e-4);
+        let inv_d_span = 1.0 / d_span;
+        let label_pad = 22.0f64.min(vph * 0.12);
+        let scale = (0.86 * vpw / u_span).min(0.86 * (vph - label_pad) / v_span);
+        let cx = vp.0 as f64 + 0.5 * vpw;
+        let cy = vp.1 as f64 + 0.5 * label_pad + 0.5 * vph;
+
+        for (dst, &p) in proj_verts.iter_mut().zip(&mesh.verts) {
+            let sx = cx + (p.dot(cam.right) - u_mid) * scale;
+            let sy = cy - (p.dot(cam.up) - v_mid) * scale;
+            let sz = (p.dot(cam.fwd) - d_min) * inv_d_span;
+            *dst = [sx as f32, sy as f32, sz as f32];
+        }
+
+        let half_u = 0.5 * (u_max - u_min) * scale;
+        let half_v = 0.5 * (v_max - v_min) * scale;
+        (
+            ((cx - half_u).floor() as i32 - 2).max(vp.0),
+            ((cy - half_v).floor() as i32 - 2).max(vp.1),
+            ((cx + half_u).ceil() as i32 + 2).min(vp.2),
+            ((cy + half_v).ceil() as i32 + 2).min(vp.3),
+        )
+    };
+    let key_dir = (cam.right * 0.45 + cam.up * 0.65 - cam.fwd * 0.62).normalized();
+    let fill_dir = (-cam.right * 0.6 + cam.up * 0.3 - cam.fwd * 0.5).normalized();
+
+    let mut translucent_indices: Vec<(f32, usize, bool)> = Vec::new();
+    for (ti, t) in prep.tris.iter().enumerate() {
+        let view_dir = match frame {
+            Some(f) if f.perspective => (mesh.verts[t.verts[0]] - f.eye).normalized(),
+            _ => cam.fwd,
+        };
+        let back_facing = t.face_n.dot(view_dir) > 0.05;
+        if back_facing && !t.double_sided {
+            continue;
+        }
+        let p0 = proj_verts[t.verts[0]];
+        let p1 = proj_verts[t.verts[1]];
+        let p2 = proj_verts[t.verts[2]];
+        if t.alpha < 0.995 {
+            let avg_z = (p0[2] + p1[2] + p2[2]) * (1.0 / 3.0);
+            translucent_indices.push((avg_z, ti, back_facing));
+            continue;
+        }
+        let flip = if back_facing { -1.0 } else { 1.0 };
+        if t.is_smooth {
+            let shade = |nv: Vec3| -> [f32; 3] {
+                let nv = nv * flip;
+                let ndotk = nv.dot(key_dir).max(0.0);
+                let ndotf = nv.dot(fill_dir).max(0.0);
+                let hemi = 0.5 + 0.5 * nv.z;
+                let lum = (0.24 + 0.16 * hemi + 0.52 * ndotk + 0.18 * ndotf) as f32;
+                [
+                    ((t.base[0] * lum + t.emissive[0]) * 255.0).clamp(0.0, 255.0),
+                    ((t.base[1] * lum + t.emissive[1]) * 255.0).clamp(0.0, 255.0),
+                    ((t.base[2] * lum + t.emissive[2]) * 255.0).clamp(0.0, 255.0),
+                ]
+            };
+            fb.raster_tri_gouraud(
+                p0,
+                p1,
+                p2,
+                shade(t.corner_n[0]),
+                shade(t.corner_n[1]),
+                shade(t.corner_n[2]),
+                vp,
+            );
+        } else {
+            let n = t.face_n * flip;
+            let ndotk = n.dot(key_dir).max(0.0);
+            let ndotf = n.dot(fill_dir).max(0.0);
+            let hemi = 0.5 + 0.5 * n.z;
+            let lum = (0.24 + 0.16 * hemi + 0.52 * ndotk + 0.18 * ndotf) as f32;
+            let col = [
+                ((t.base[0] * lum + t.emissive[0]) * 255.0).clamp(0.0, 255.0) as u8,
+                ((t.base[1] * lum + t.emissive[1]) * 255.0).clamp(0.0, 255.0) as u8,
+                ((t.base[2] * lum + t.emissive[2]) * 255.0).clamp(0.0, 255.0) as u8,
+            ];
+            fb.raster_tri(p0, p1, p2, col, vp);
+        }
+    }
+
+    for &(a, b) in &prep.feature_edges {
+        fb.draw_line_z(proj_verts[a], proj_verts[b], [32, 42, 58], vp);
+    }
+
+    apply_ssao_and_silhouettes(fb, ssao_vp);
+
+    if !translucent_indices.is_empty() {
+        translucent_indices.sort_unstable_by(|a, b| {
+            b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for &(_, ti, back_facing) in &translucent_indices {
+            let t = &prep.tris[ti];
+            let flip = if back_facing { -1.0 } else { 1.0 };
+            let p0 = proj_verts[t.verts[0]];
+            let p1 = proj_verts[t.verts[1]];
+            let p2 = proj_verts[t.verts[2]];
+            let shade = |nv: Vec3| -> [f32; 3] {
+                let nv = nv * flip;
+                let ndotk = nv.dot(key_dir).max(0.0);
+                let ndotf = nv.dot(fill_dir).max(0.0);
+                let hemi = 0.5 + 0.5 * nv.z;
+                let lum = (0.28 + 0.16 * hemi + 0.48 * ndotk + 0.18 * ndotf) as f32;
+                [
+                    ((t.base[0] * lum + t.emissive[0]) * 255.0).clamp(0.0, 255.0),
+                    ((t.base[1] * lum + t.emissive[1]) * 255.0).clamp(0.0, 255.0),
+                    ((t.base[2] * lum + t.emissive[2]) * 255.0).clamp(0.0, 255.0),
+                ]
+            };
+            let (c0, c1, c2) = if t.is_smooth {
+                (shade(t.corner_n[0]), shade(t.corner_n[1]), shade(t.corner_n[2]))
+            } else {
+                let c = shade(t.face_n);
+                (c, c, c)
+            };
+            fb.raster_tri_blend(p0, p1, p2, c0, c1, c2, t.alpha, vp);
+        }
+    }
+
+    fb.draw_label(vp.0 + 8, vp.1 + 8, label, vp);
+    Ok(())
+}
+
+fn render_framebuffer(
+    mesh: &PolyMesh,
+    width: usize,
+    height: usize,
+    views: &[ViewSpec<'_>],
+    draw_crosshairs: bool,
+    frame: Option<&Frame>,
+) -> Result<Vec<u8>, String> {
+    if frame.is_none() && (mesh.faces.is_empty() || mesh.verts.is_empty()) {
+        return Err("cannot render empty mesh".into());
+    }
+    if !mesh.verts.iter().all(|v| v.is_finite()) {
+        return Err("mesh contains non-finite vertex coordinates".into());
+    }
+
+    let prep = prepare_render_mesh(mesh, false);
     let mut proj_verts: Vec<[f32; 3]> = vec![[0.0; 3]; mesh.verts.len()];
 
     RENDER_POOL.with(|pool| {
@@ -948,161 +1153,17 @@ fn render_framebuffer(
         fb.reset(width, height);
 
         for (label, cam, vp) in views {
-            let ssao_vp = if let Some(frame) = frame {
-                for (dst, &p) in proj_verts.iter_mut().zip(&mesh.verts) {
-                    let [x, y, d] = frame.project(p);
-                    *dst = [x as f32, y as f32, frame.buffer_depth(d) as f32];
-                }
-                *vp
-            } else {
-                let vpw = (vp.2 - vp.0) as f64;
-                let vph = (vp.3 - vp.1) as f64;
-                let (u_min, u_max, v_min, v_max, d_min, d_max) = project_view_bounds(&mesh.verts, cam);
-                let u_delta = u_max - u_min;
-                let v_delta = v_max - v_min;
-                let d_delta = d_max - d_min;
-                if !u_min.is_finite()
-                    || !u_max.is_finite()
-                    || !v_min.is_finite()
-                    || !v_max.is_finite()
-                    || !d_min.is_finite()
-                    || !d_max.is_finite()
-                    || !u_delta.is_finite()
-                    || !v_delta.is_finite()
-                    || !d_delta.is_finite()
-                {
-                    return Err("mesh contains non-finite vertex coordinates".into());
-                }
-                let u_mid = 0.5 * (u_min + u_max);
-                let v_mid = 0.5 * (v_min + v_max);
-                let u_span = u_delta.max(1e-4);
-                let v_span = v_delta.max(1e-4);
-                let d_span = d_delta.max(1e-4);
-                let inv_d_span = 1.0 / d_span;
-                let label_pad = 22.0f64.min(vph * 0.12);
-                let scale = (0.86 * vpw / u_span).min(0.86 * (vph - label_pad) / v_span);
-                let cx = vp.0 as f64 + 0.5 * vpw;
-                let cy = vp.1 as f64 + 0.5 * label_pad + 0.5 * vph;
-
-                for (dst, &p) in proj_verts.iter_mut().zip(&mesh.verts) {
-                    let sx = cx + (p.dot(cam.right) - u_mid) * scale;
-                    let sy = cy - (p.dot(cam.up) - v_mid) * scale;
-                    let sz = (p.dot(cam.fwd) - d_min) * inv_d_span;
-                    *dst = [sx as f32, sy as f32, sz as f32];
-                }
-
-                // Tight screen bounds derived directly from projected extents (zero per-triangle overhead!)
-                let half_u = 0.5 * (u_max - u_min) * scale;
-                let half_v = 0.5 * (v_max - v_min) * scale;
-                (
-                    ((cx - half_u).floor() as i32 - 2).max(vp.0),
-                    ((cy - half_v).floor() as i32 - 2).max(vp.1),
-                    ((cx + half_u).ceil() as i32 + 2).min(vp.2),
-                    ((cy + half_v).ceil() as i32 + 2).min(vp.3),
-                )
-            };
-            let key_dir = (cam.right * 0.45 + cam.up * 0.65 - cam.fwd * 0.62).normalized();
-            let fill_dir = (-cam.right * 0.6 + cam.up * 0.3 - cam.fwd * 0.5).normalized();
-
-            let mut translucent_indices: Vec<(f32, usize, bool)> = Vec::new();
-            for (ti, t) in tris.iter().enumerate() {
-                // Backface cull on outward-wound solids unless double_sided (cam.fwd points into scene)
-                let view_dir = match frame {
-                    Some(f) if f.perspective => (mesh.verts[t.verts[0]] - f.eye).normalized(),
-                    _ => cam.fwd,
-                };
-                let back_facing = t.face_n.dot(view_dir) > 0.05;
-                if back_facing && !t.double_sided {
-                    continue;
-                }
-                let p0 = proj_verts[t.verts[0]];
-                let p1 = proj_verts[t.verts[1]];
-                let p2 = proj_verts[t.verts[2]];
-                if t.alpha < 0.995 {
-                    let avg_z = (p0[2] + p1[2] + p2[2]) * (1.0 / 3.0);
-                    translucent_indices.push((avg_z, ti, back_facing));
-                    continue;
-                }
-                let flip = if back_facing { -1.0 } else { 1.0 };
-                if t.is_smooth {
-                    let shade = |nv: Vec3| -> [f32; 3] {
-                        let nv = nv * flip;
-                        let ndotk = nv.dot(key_dir).max(0.0);
-                        let ndotf = nv.dot(fill_dir).max(0.0);
-                        let hemi = 0.5 + 0.5 * nv.z;
-                        let lum = (0.24 + 0.16 * hemi + 0.52 * ndotk + 0.18 * ndotf) as f32;
-                        [
-                            ((t.base[0] * lum + t.emissive[0]) * 255.0).clamp(0.0, 255.0),
-                            ((t.base[1] * lum + t.emissive[1]) * 255.0).clamp(0.0, 255.0),
-                            ((t.base[2] * lum + t.emissive[2]) * 255.0).clamp(0.0, 255.0),
-                        ]
-                    };
-                    fb.raster_tri_gouraud(
-                        p0,
-                        p1,
-                        p2,
-                        shade(t.corner_n[0]),
-                        shade(t.corner_n[1]),
-                        shade(t.corner_n[2]),
-                        *vp,
-                    );
-                } else {
-                    let n = t.face_n * flip;
-                    let ndotk = n.dot(key_dir).max(0.0);
-                    let ndotf = n.dot(fill_dir).max(0.0);
-                    let hemi = 0.5 + 0.5 * n.z;
-                    let lum = (0.24 + 0.16 * hemi + 0.52 * ndotk + 0.18 * ndotf) as f32;
-                    let col = [
-                        ((t.base[0] * lum + t.emissive[0]) * 255.0).clamp(0.0, 255.0) as u8,
-                        ((t.base[1] * lum + t.emissive[1]) * 255.0).clamp(0.0, 255.0) as u8,
-                        ((t.base[2] * lum + t.emissive[2]) * 255.0).clamp(0.0, 255.0) as u8,
-                    ];
-                    fb.raster_tri(p0, p1, p2, col, *vp);
-                }
-            }
-
-            // Crisp dark feature edges on opaque geometry
-            for &(a, b) in &feature_edges {
-                fb.draw_line_z(proj_verts[a], proj_verts[b], [32, 42, 58], *vp);
-            }
-
-            // Fast branchless 3x3 depth-discontinuity silhouette & screen-space cavity AO pass
-            apply_ssao_and_silhouettes(&mut fb, ssao_vp);
-
-            // Back-to-front alpha-blended translucent pass (tested against opaque zbuf)
-            if !translucent_indices.is_empty() {
-                translucent_indices.sort_unstable_by(|a, b| {
-                    b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
-                });
-                for &(_, ti, back_facing) in &translucent_indices {
-                    let t = &tris[ti];
-                    let flip = if back_facing { -1.0 } else { 1.0 };
-                    let p0 = proj_verts[t.verts[0]];
-                    let p1 = proj_verts[t.verts[1]];
-                    let p2 = proj_verts[t.verts[2]];
-                    let shade = |nv: Vec3| -> [f32; 3] {
-                        let nv = nv * flip;
-                        let ndotk = nv.dot(key_dir).max(0.0);
-                        let ndotf = nv.dot(fill_dir).max(0.0);
-                        let hemi = 0.5 + 0.5 * nv.z;
-                        let lum = (0.28 + 0.16 * hemi + 0.48 * ndotk + 0.18 * ndotf) as f32;
-                        [
-                            ((t.base[0] * lum + t.emissive[0]) * 255.0).clamp(0.0, 255.0),
-                            ((t.base[1] * lum + t.emissive[1]) * 255.0).clamp(0.0, 255.0),
-                            ((t.base[2] * lum + t.emissive[2]) * 255.0).clamp(0.0, 255.0),
-                        ]
-                    };
-                    let (c0, c1, c2) = if t.is_smooth {
-                        (shade(t.corner_n[0]), shade(t.corner_n[1]), shade(t.corner_n[2]))
-                    } else {
-                        let c = shade(t.face_n);
-                        (c, c, c)
-                    };
-                    fb.raster_tri_blend(p0, p1, p2, c0, c1, c2, t.alpha, *vp);
-                }
-            }
-
-            fb.draw_label(vp.0 + 8, vp.1 + 8, label);
+            rasterize_prepared_into_vp(
+                &mut fb,
+                mesh,
+                &prep,
+                &mut proj_verts,
+                label,
+                cam,
+                *vp,
+                None,
+                frame,
+            )?;
         }
 
         if draw_crosshairs {
@@ -1111,6 +1172,116 @@ fn render_framebuffer(
             }
             for y in 0..height as i32 {
                 fb.set_px((width / 2) as i32, y, 196, 204, 218);
+            }
+        }
+
+        Ok(encode_png_rgb(width as u32, height as u32, &fb.rgb))
+    })
+}
+
+fn camera_for_name(name: &str) -> Result<OrthoCam, String> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "" | "iso" | "hero" => Ok(OrthoCam::from_dir(Vec3::new(-1.0, 1.0, -0.78), Vec3::Z)),
+        "front" | "f" => Ok(OrthoCam::from_dir(Vec3::new(0.0, 1.0, 0.0), Vec3::Z)),
+        "back" | "b" => Ok(OrthoCam::from_dir(Vec3::new(0.0, -1.0, 0.0), Vec3::Z)),
+        "right" | "r" => Ok(OrthoCam::from_dir(Vec3::new(-1.0, 0.0, 0.0), Vec3::Z)),
+        "left" | "l" => Ok(OrthoCam::from_dir(Vec3::new(1.0, 0.0, 0.0), Vec3::Z)),
+        "top" | "t" => Ok(OrthoCam::from_dir(Vec3::new(0.0, 0.0, -1.0), Vec3::Y)),
+        other => Err(format!(
+            "unknown storyboard camera '{other}' (expected iso|front|back|right|left|top)"
+        )),
+    }
+}
+
+/// Render a multi-frame animation storyboard PNG (1..=8 frames) using a shared swept camera
+/// frustum across all frames so motion is visually clear without frame-to-frame zoom jitter.
+pub fn render_storyboard_png_bytes(
+    frames: &[(String, PolyMesh)],
+    size: usize,
+    cam_name: &str,
+) -> Result<Vec<u8>, String> {
+    if frames.is_empty() {
+        return Err("cannot render empty storyboard".into());
+    }
+    if frames.len() > 8 {
+        return Err("storyboard supports at most 8 frames".into());
+    }
+    let cam = camera_for_name(cam_name)?;
+    let size = size.clamp(128, 2048);
+
+    // Compute shared swept projected bounds across all frames for rock-steady framing.
+    let (mut u_min, mut u_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut v_min, mut v_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut d_min, mut d_max) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (_, mesh) in frames {
+        if mesh.faces.is_empty() || mesh.verts.is_empty() {
+            return Err("cannot render empty storyboard frame".into());
+        }
+        if !mesh.verts.iter().all(|v| v.is_finite()) {
+            return Err("storyboard frame contains non-finite vertex coordinates".into());
+        }
+        let (a0, a1, b0, b1, c0, c1) = project_view_bounds(&mesh.verts, &cam);
+        u_min = u_min.min(a0);
+        u_max = u_max.max(a1);
+        v_min = v_min.min(b0);
+        v_max = v_max.max(b1);
+        d_min = d_min.min(c0);
+        d_max = d_max.max(c1);
+    }
+    let shared_bounds = (u_min, u_max, v_min, v_max, d_min, d_max);
+
+    let (cols, rows, width, height) = if frames.len() == 1 {
+        (1usize, 1usize, size, size)
+    } else if frames.len() <= 4 {
+        (2usize, 2usize, size, size)
+    } else {
+        (4usize, 2usize, size, (size / 2).max(128))
+    };
+    let tile_w = width / cols;
+    let tile_h = height / rows;
+
+    let prepared: Vec<PreparedRenderMesh> = frames
+        .iter()
+        .map(|(_, m)| prepare_render_mesh(m, false))
+        .collect();
+
+    RENDER_POOL.with(|pool| {
+        let mut fb = pool.borrow_mut();
+        fb.reset(width, height);
+
+        let mut proj_verts: Vec<[f32; 3]> = Vec::new();
+        for (idx, ((label, mesh), prep)) in frames.iter().zip(&prepared).enumerate() {
+            let col = idx % cols;
+            let row = idx / cols;
+            let x0 = (col * tile_w) as i32;
+            let y0 = (row * tile_h) as i32;
+            let x1 = if col + 1 == cols { width as i32 } else { ((col + 1) * tile_w) as i32 };
+            let y1 = if row + 1 == rows { height as i32 } else { ((row + 1) * tile_h) as i32 };
+            proj_verts.resize(mesh.verts.len(), [0.0; 3]);
+            rasterize_prepared_into_vp(
+                &mut fb,
+                mesh,
+                prep,
+                &mut proj_verts,
+                label,
+                &cam,
+                (x0, y0, x1, y1),
+                Some(shared_bounds),
+                None,
+            )?;
+        }
+
+        // Draw crisp tile dividers
+        for c in 1..cols {
+            let x = (c * tile_w) as i32;
+            for y in 0..height as i32 {
+                fb.set_px(x, y, 196, 204, 218);
+            }
+        }
+        for r in 1..rows {
+            let y = (r * tile_h) as i32;
+            for x in 0..width as i32 {
+                fb.set_px(x, y, 196, 204, 218);
             }
         }
 

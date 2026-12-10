@@ -22,7 +22,7 @@ function printHelp() {
       `  sculta lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  sculta render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
       `  sculta draw [--scene] --out blueprint.svg [file|-]\n` +
-      `  sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|normals|remesh|scene|assert] [--gbnf]\n` +
+      `  sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|normals|remesh|scene|assert|anim] [--gbnf]\n` +
       `  sculta mcp\n` +
       `  sculta version | --version | -V\n\n` +
       `KEY OPTIONS:\n` +
@@ -30,7 +30,9 @@ function printHelp() {
       `                        (default without --scene exports ONLY the last-modified part)\n` +
       `  --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n` +
       `  --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n` +
-      `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n` +
+      `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso|anim[:clip][@t] (default: quad)\n` +
+      `  --time SEC            Evaluate animated scene at timestamp SEC (for static export/render/draw)\n` +
+      `  --clip NAME           Animation clip name to use with --time or --view anim\n` +
       `  --size PX             Preview PNG size in pixels (default: 512)\n` +
       `  --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n` +
       `  --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n` +
@@ -39,7 +41,7 @@ function printHelp() {
       `  --json                Emit machine-readable JSON observation to stdout\n\n` +
       `EXAMPLES:\n` +
       `  sculta eval --scene --out scene.glb --render preview.png scene.sculta\n` +
-      `  sculta spec --topic deform   # also: curves, uv, normals, remesh, scene, assert\n\n` +
+      `  sculta spec --topic deform   # also: curves, uv, normals, remesh, scene, assert, anim\n\n` +
       `EXIT CODES:\n` +
       `  0  Success\n` +
       `  1  Script, I/O, or export error\n` +
@@ -98,7 +100,7 @@ async function main() {
       if (a === "--dialect" || a === "-d") {
         dialect = requireVal(args, i++, a, "value (pipe|compact)");
       } else if (a === "--topic" || a === "-t") {
-        topic = requireVal(args, i++, a, "value (deform|curves|uv|normals|remesh|scene|assert)");
+        topic = requireVal(args, i++, a, "value (deform|curves|uv|normals|remesh|scene|assert|anim)");
       } else if (a === "--gbnf") {
         gbnf = true;
       } else if (a.startsWith("-")) {
@@ -137,6 +139,8 @@ async function main() {
   let drawPath = null;
   let renderSize = 512;
   let renderView = "quad";
+  let animTime = null;
+  let animClip = null;
   let inFile = null;
 
   for (let i = 1; i < args.length; i++) {
@@ -162,7 +166,16 @@ async function main() {
       }
       renderSize = parsed;
     } else if (a === "--view") {
-      renderView = requireVal(args, i++, a, "value (quad|front|back|right|left|top|iso)");
+      renderView = requireVal(args, i++, a, "value (quad|front|back|right|left|top|iso|anim[:clip][@t])");
+    } else if (a === "--time") {
+      const raw = requireVal(args, i++, a, "seconds value");
+      const parsed = Number(raw);
+      if (raw.trim() === "" || !Number.isFinite(parsed) || parsed < 0) {
+        usageErr(`invalid --time '${raw}': expected finite non-negative number`);
+      }
+      animTime = parsed;
+    } else if (a === "--clip") {
+      animClip = requireVal(args, i++, a, "animation clip name");
     } else if (a === "--strict") {
       strict = true;
     } else if (a === "--no-strict") {
@@ -207,6 +220,18 @@ async function main() {
   };
   if (renderPath) requireExt(cmd === "render" ? "--out" : "--render", renderPath, "png");
   if (drawPath) requireExt(cmd === "draw" ? "--out" : "--draw", drawPath, "svg");
+  const viewLower = renderView.trim().toLowerCase();
+  const isAnimView = viewLower === "anim" || viewLower.startsWith("anim:") || viewLower.startsWith("anim@");
+  if (animTime !== null && isAnimView) {
+    usageErr("--time cannot be combined with --view anim* (use --time with a static view like --view iso, or --view anim@SEC)");
+  }
+  if (animClip !== null && animTime === null) {
+    if (viewLower === "anim" && renderPath) {
+      renderView = `anim:${animClip}`;
+    } else {
+      usageErr("--clip requires --time SEC (or --view anim with --render)");
+    }
+  }
 
   let session;
   try {
@@ -225,6 +250,9 @@ async function main() {
     if (smoothDeg !== null) exportDefaults.push(smoothDeg > 0 ? `smooth(${Math.min(smoothDeg, 180)})` : "flat()");
     if (exportDefaults.length > 0) session.eval(exportDefaults.join("\n") + "\n", { dialect: "pipe", strict });
     const obs = session.eval(src, { dialect, strict });
+    if (animTime !== null) {
+      session.poseAt(animTime, animClip ?? "");
+    }
 
     const partCount = Object.keys(obs.parts ?? {}).length;
     const instMatch = /\binsts=(\d+)/.exec(obs.text ?? "");

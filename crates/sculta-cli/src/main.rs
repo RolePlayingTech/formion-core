@@ -43,7 +43,7 @@ fn print_help() {
            sculta render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n\
            sculta draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            sculta inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
-           sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|normals|remesh|scene|assert] [--gbnf]\n\
+           sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|normals|remesh|scene|assert|anim] [--gbnf]\n\
            sculta version | --version | -V\n\
            sculta --help\n\
          \n\
@@ -52,7 +52,9 @@ fn print_help() {
                                  (default without --scene exports ONLY the last-modified part)\n\
            --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n\
            --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
-           --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
+           --view VIEW           Preview angle: quad|front|back|right|left|top|iso|anim[:clip][@t] (default: quad)\n\
+           --time SEC            Evaluate animated scene at timestamp SEC (for static export/render/draw)\n\
+           --clip NAME           Animation clip name to use with --time (default: first clip)\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
            --camera FILE         Render one JSON camera frame (eye, target, up, width, height,\n\
                                  and ortho_height or fov_y_degrees)\n\
@@ -68,7 +70,7 @@ fn print_help() {
          \n\
          EXAMPLES:\n\
            sculta eval --scene --out scene.glb --render preview.png scene.sculta\n\
-           sculta spec --topic deform     # also: curves, uv, normals, remesh, scene, assert\n\
+           sculta spec --topic deform     # also: curves, uv, normals, remesh, scene, assert, anim\n\
          \n\
          EXIT CODES:\n\
            0  Success\n\
@@ -110,7 +112,7 @@ fn main() {
                     }
                     "--topic" | "-t" => {
                         if i + 1 >= args.len() {
-                            eprintln!("ERR: --topic requires value (deform|curves|uv|normals|remesh|scene|assert)");
+                            eprintln!("ERR: --topic requires value (deform|curves|uv|normals|remesh|scene|assert|anim)");
                             process::exit(2);
                         }
                         topic = Some(args[i + 1].clone());
@@ -277,6 +279,8 @@ fn main() {
     let mut draw_path: Option<PathBuf> = None;
     let mut render_size: usize = 512;
     let mut render_view: String = "quad".into();
+    let mut anim_time: Option<f64> = None;
+    let mut anim_clip: Option<String> = None;
     let mut camera_path = None;
     let mut preset_option = false;
     let mut in_file: Option<String> = None;
@@ -362,10 +366,34 @@ fn main() {
             "--view" => {
                 preset_option = true;
                 if i + 1 >= args.len() {
-                    eprintln!("ERR: --view requires value (quad|front|back|right|left|top|iso)");
+                    eprintln!("ERR: --view requires value (quad|front|back|right|left|top|iso|anim[:clip][@t])");
                     process::exit(2);
                 }
                 render_view = args[i + 1].clone();
+                i += 2;
+            }
+            "--time" => {
+                if i + 1 >= args.len() {
+                    eprintln!("ERR: --time requires seconds value");
+                    process::exit(2);
+                }
+                let t: f64 = args[i + 1].parse().unwrap_or_else(|_| {
+                    eprintln!("ERR: invalid --time '{}': expected non-negative number", args[i + 1]);
+                    process::exit(2);
+                });
+                if !t.is_finite() || t < 0.0 {
+                    eprintln!("ERR: invalid --time '{}': expected finite non-negative number", args[i + 1]);
+                    process::exit(2);
+                }
+                anim_time = Some(t);
+                i += 2;
+            }
+            "--clip" => {
+                if i + 1 >= args.len() {
+                    eprintln!("ERR: --clip requires animation clip name");
+                    process::exit(2);
+                }
+                anim_clip = Some(args[i + 1].clone());
                 i += 2;
             }
             "--strict" => {
@@ -480,6 +508,24 @@ fn main() {
         eprintln!("ERR: --camera supplies both view and image dimensions");
         process::exit(2)
     }
+    let view_lower = render_view.trim().to_ascii_lowercase();
+    let is_anim_view = view_lower == "anim"
+        || view_lower.starts_with("anim:")
+        || view_lower.starts_with("anim@");
+    if anim_time.is_some() && is_anim_view {
+        eprintln!("ERR: --time cannot be combined with --view anim* (use --time with a static view like --view iso, or --view anim@SEC)");
+        process::exit(2);
+    }
+    if let Some(ref clip) = anim_clip {
+        if anim_time.is_none() {
+            if view_lower == "anim" && render_path.is_some() {
+                render_view = format!("anim:{clip}");
+            } else {
+                eprintln!("ERR: --clip requires --time SEC (or --view anim with --render)");
+                process::exit(2);
+            }
+        }
+    }
     if is_draw_cmd && draw_path.is_none() {
         eprintln!("ERR: `sculta draw` requires `--out blueprint.svg`");
         process::exit(2);
@@ -552,22 +598,31 @@ fn main() {
                 }
                 process::exit(1);
             };
+            let posed_scene = if let Some(t) = anim_time {
+                match scene.scene_at(anim_clip.as_deref(), t) {
+                    Ok(ps) => Some(ps),
+                    Err(e) => fail_output(format!("--time evaluation failed: {e}")),
+                }
+            } else {
+                None
+            };
+            let target_scene = posed_scene.as_ref().unwrap_or(&scene);
             if let Some(ref out) = out_path {
                 if export_scene {
-                    if let Err(e) = scene.export_scene_path(out) {
+                    if let Err(e) = target_scene.export_scene_path(out) {
                         fail_output(format!("scene export failed: {e}"));
                     }
-                } else if let Err(e) = scene.export(out, None) {
+                } else if let Err(e) = target_scene.export(out, None) {
                     fail_output(format!("export failed: {e}"));
                 }
             }
             if let Some(ref png) = render_path {
                 let res = if let Some(ref path) = camera_path {
-                    camera::render(&scene, export_scene, path, png)
+                    camera::render(target_scene, export_scene, path, png)
                 } else if export_scene {
-                    scene.render_preview_scene_view(png, render_size, &render_view)
+                    target_scene.render_preview_scene_view(png, render_size, &render_view)
                 } else {
-                    scene.render_preview_view(png, None, render_size, &render_view)
+                    target_scene.render_preview_view(png, None, render_size, &render_view)
                 };
                 if let Err(e) = res {
                     fail_output(format!("render failed: {e}"));
@@ -575,9 +630,9 @@ fn main() {
             }
             if let Some(ref svg) = draw_path {
                 let res = if export_scene {
-                    scene.export_blueprint_svg_scene(svg)
+                    target_scene.export_blueprint_svg_scene(svg)
                 } else {
-                    scene.export_blueprint_svg(svg, None)
+                    target_scene.export_blueprint_svg(svg, None)
                 };
                 if let Err(e) = res {
                     fail_output(format!("draw failed: {e}"));

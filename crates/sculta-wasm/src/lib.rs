@@ -140,7 +140,7 @@ pub extern "C" fn sculta_spec(dialect: u32, gbnf: u32) -> u32 {
     STATE.with(|st| st.borrow_mut().set_ok_str(text))
 }
 
-/// Return progressive on-demand domain spec for `topic` (`deform|curves|uv|normals|remesh|scene|assert`).
+/// Return progressive on-demand domain spec for `topic` (`deform|curves|uv|normals|remesh|scene|assert|anim`).
 ///
 /// # Safety
 ///
@@ -647,14 +647,10 @@ pub unsafe extern "C" fn sculta_session_export_png_view(
         let Some(scene) = s.sessions.get(&id) else {
             return s.set_err(format!("invalid session id {id}"));
         };
-        let mesh = match scene.merged_mesh(part_opt.as_deref()) {
-            Ok(m) => m,
-            Err(e) => return s.set_err(e.to_string()),
-        };
         let sz = if size == 0 { 512 } else { size as usize };
-        match sculta_core::render::render_view_png_bytes(&mesh, sz, &view) {
+        match scene.render_preview_view_bytes(part_opt.as_deref(), sz, &view) {
             Ok(bytes) => s.set_ok_bytes(bytes),
-            Err(e) => s.set_err(e),
+            Err(e) => s.set_err(e.to_string()),
         }
     })
 }
@@ -753,6 +749,39 @@ pub unsafe extern "C" fn sculta_session_export_scene_png_view(
         let sz = if size == 0 { 512 } else { size as usize };
         match scene.render_preview_scene_view_bytes(sz, &view) {
             Ok(bytes) => s.set_ok_bytes(bytes),
+            Err(e) => s.set_err(e.to_string()),
+        }
+    })
+}
+
+/// Replace the session's scene with its evaluated pose at `time` (seconds) along `clip` (or first clip if empty).
+///
+/// # Safety
+///
+/// When `clip_len > 0`, `clip_ptr` must be valid for reads of `clip_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn sculta_session_pose_at(
+    id: u32,
+    clip_ptr: *const u8,
+    clip_len: usize,
+    time: f64,
+) -> u32 {
+    // SAFETY: Caller upholds the `# Safety` contract for `clip_ptr`/`clip_len`.
+    let clip_opt = match unsafe { read_utf8(clip_ptr, clip_len) } {
+        Ok(s) if !s.trim().is_empty() => Some(s),
+        Ok(_) => None,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    STATE.with(|st| {
+        let mut s = st.borrow_mut();
+        let Some(scene) = s.sessions.get_mut(&id) else {
+            return s.set_err(format!("invalid session id {id}"));
+        };
+        match scene.scene_at(clip_opt.as_deref(), time) {
+            Ok(posed) => {
+                *scene = posed;
+                s.set_ok_str("OK")
+            }
             Err(e) => s.set_err(e.to_string()),
         }
     })

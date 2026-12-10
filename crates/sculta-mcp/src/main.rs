@@ -98,7 +98,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] }
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso|anim[:clip][@t]" }
                 },
                 "required": ["code"]
             }
@@ -111,7 +111,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "assert"],
+                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "assert", "anim"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -142,7 +142,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer", "description": "PNG px." },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso" }
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso|anim[:clip][@t]" }
                 }
             }
         }
@@ -946,7 +946,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "assert"])
+            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "assert", "anim"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 
@@ -1483,8 +1483,15 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         assert_eq!(eval_tool["inputSchema"]["properties"]["part"]["type"], json!("string"));
         assert!(eval_tool["inputSchema"]["properties"]["out"]["description"].as_str().is_some());
         assert_eq!(
-            eval_tool["inputSchema"]["properties"]["view"]["enum"],
-            json!(["quad", "front", "back", "right", "left", "top", "iso"])
+            eval_tool["inputSchema"]["properties"]["view"]["type"],
+            json!("string")
+        );
+        let view_desc = eval_tool["inputSchema"]["properties"]["view"]["description"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            view_desc.contains("quad") && view_desc.contains("iso") && view_desc.contains("anim"),
+            "unexpected eval.view description: {view_desc}"
         );
 
         let tmp_dir = std::env::temp_dir().join(format!("sculta-mcp-ax-{}", std::process::id()));

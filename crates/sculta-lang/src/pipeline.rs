@@ -604,6 +604,8 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "connected" => 2,
         "swing_clear" => 7,
         "slide_clear" => 6,
+        "anim" => 2,
+        "anim_clear" => 4,
         "group" => 2,
         "inst" | "instance" => 4,
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
@@ -670,7 +672,8 @@ fn check_positional_count(n: usize, max: Option<usize>, allowed_kw: Option<&[&st
     Err(format!("{ctx}: takes at most {max} positional argument(s), got {n}{kws}"))
 }
 
-/// Like [`check_positional_slots`], supporting alias groups per positional slot.
+/// Like [`check_positional_slots`], supporting alias groups per positional slot and rejecting
+/// conflicting keyword aliases within the same slot across all slots.
 fn check_positional_alias_slots(
     n: usize,
     slot_aliases: &[&[&str]],
@@ -684,6 +687,17 @@ fn check_positional_alias_slots(
             slot_aliases.len(),
             names.join(", ")
         ));
+    }
+    for aliases in slot_aliases {
+        let mut seen: Option<&str> = None;
+        for &k in *aliases {
+            if kw.contains_key(k) {
+                if let Some(prev) = seen {
+                    return Err(format!("{ctx}: conflicting keyword aliases '{prev}' and '{k}'"));
+                }
+                seen = Some(k);
+            }
+        }
     }
     for aliases in &slot_aliases[..n] {
         if let Some(&dup) = aliases.iter().find(|&&k| kw.contains_key(k)) {
@@ -714,6 +728,7 @@ const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "intersects", "grounded", "connected", "section", "section_loops", "section_area", "volume", "swing_clear", "slide_clear",
+    "anim", "anim_clear",
     "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand",
 ];
@@ -810,6 +825,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "features" | "facts" | "volume" => &["part", "p"],
         "swing_clear" => &["part", "a", "obstacle", "b", "origin", "pivot", "axis", "deg", "angle", "steps", "tol"],
         "slide_clear" => &["part", "a", "obstacle", "b", "dir", "direction", "axis", "dist", "distance", "steps", "tol"],
+        "anim" => &["clip", "name", "target", "part", "move", "translate", "translation", "rot", "rotate", "rotation", "scale", "interp"],
+        "anim_clear" => &["clip", "name", "a", "part", "b", "obstacle", "steps"],
         "checkpoint" | "rollback" | "del" | "remove" => &["name", "tag"],
         "group" => &["path", "name", "parts", "children"],
         "inst" | "instance" => &["part", "mesh", "proto", "at", "pos", "rot", "rotate", "scale", "group", "parent", "name"],
@@ -2490,6 +2507,212 @@ impl<'a> Parser<'a> {
                 let rep = sculta_core::spatial::slide_clearance(&ma, &mb, dir, dist, steps, tol)
                     .map_err(|e| format!("{ctx}: {e}"))?;
                 self.scene.push_note(rep.summary("slide_clear", a_name, b_name, ""));
+                return finite_result(rep.min_clearance, &ctx);
+            }
+            "anim" => {
+                check_positional_alias_slots(
+                    pos.len(),
+                    &[&["clip", "name"], &["target", "part"]],
+                    &kw,
+                    &ctx,
+                )?;
+                let clip_name = pos
+                    .first()
+                    .or_else(|| kw.get("clip"))
+                    .or_else(|| kw.get("name"))
+                    .ok_or_else(|| format!("{ctx}: missing clip name (e.g. anim(\"open\", lid, rot=[(0,(0,0,0)), (1,(90,0,0))]))"))?
+                    .as_str(&ctx)?
+                    .to_string();
+                let target_name = if let Some(v) = pos.get(1) {
+                    match v {
+                        Val::Str(s) => s.clone(),
+                        Val::Mesh(_) => arg_names
+                            .pos
+                            .get(1)
+                            .and_then(|o| o.clone())
+                            .ok_or_else(|| format!("{ctx}: target must be a named part identifier or part/group string"))?,
+                        _ => return Err(format!("{ctx}: target must be a named part identifier or part/group string")),
+                    }
+                } else if let Some(v) = kw.get("target") {
+                    match v {
+                        Val::Str(s) => s.clone(),
+                        Val::Mesh(_) => arg_names
+                            .kw
+                            .get("target")
+                            .cloned()
+                            .ok_or_else(|| format!("{ctx}: target must be a named part identifier or part/group string"))?,
+                        _ => return Err(format!("{ctx}: target must be a named part identifier or part/group string")),
+                    }
+                } else if let Some(v) = kw.get("part") {
+                    match v {
+                        Val::Str(s) => s.clone(),
+                        Val::Mesh(_) => arg_names
+                            .kw
+                            .get("part")
+                            .cloned()
+                            .ok_or_else(|| format!("{ctx}: target must be a named part identifier or part/group string"))?,
+                        _ => return Err(format!("{ctx}: target must be a named part identifier or part/group string")),
+                    }
+                } else {
+                    return Err(format!("{ctx}: missing target part or group name"));
+                };
+                let interp = match kw.get("interp") {
+                    Some(v) => sculta_core::AnimInterp::parse(v.as_str(&ctx)?)
+                        .map_err(|e| format!("{ctx}: {e}"))?,
+                    None => sculta_core::AnimInterp::Linear,
+                };
+                let parse_kfs = |v: &Val, allow_uniform_scalar: bool, ch_name: &str| -> Result<Vec<sculta_core::AnimKeyframe>, String> {
+                    let Val::List(items) = v else {
+                        return Err(format!("{ctx}: {ch_name}= must be a list of (time, (x,y,z)) keyframes"));
+                    };
+                    let mut out = Vec::with_capacity(items.len());
+                    for (idx, it) in items.iter().enumerate() {
+                        let Val::List(pair) = it else {
+                            return Err(format!("{ctx}: {ch_name} keyframe {idx} must be (time, (x,y,z))"));
+                        };
+                        if pair.len() != 2 {
+                            return Err(format!("{ctx}: {ch_name} keyframe {idx} must be a 2-tuple (time, value)"));
+                        }
+                        let time = pair[0].as_num(&ctx)?;
+                        let value = if allow_uniform_scalar {
+                            if let Ok(s) = pair[1].as_num(&ctx) {
+                                [s, s, s]
+                            } else {
+                                pair[1].as_vec3(&ctx)?.to_array()
+                            }
+                        } else {
+                            pair[1].as_vec3(&ctx)?.to_array()
+                        };
+                        out.push(sculta_core::AnimKeyframe { time, value });
+                    }
+                    Ok(out)
+                };
+                let pick_single_alias = |aliases: &[&str]| -> Result<Option<&Val>, String> {
+                    let mut found: Option<(&str, &Val)> = None;
+                    for &k in aliases {
+                        if let Some(v) = kw.get(k) {
+                            if let Some((prev, _)) = found {
+                                return Err(format!("{ctx}: conflicting keyword aliases '{prev}' and '{k}'"));
+                            }
+                            found = Some((k, v));
+                        }
+                    }
+                    Ok(found.map(|(_, v)| v))
+                };
+                let move_v = pick_single_alias(&["move", "translate", "translation"])?;
+                let rot_v = pick_single_alias(&["rot", "rotate", "rotation"])?;
+                let scale_v = kw.get("scale");
+                if move_v.is_none() && rot_v.is_none() && scale_v.is_none() {
+                    return Err(format!(
+                        "{ctx}: requires at least one channel: move=[...], rot=[...], or scale=[...]"
+                    ));
+                }
+                let mut tracks_to_add: Vec<sculta_core::AnimTrack> = Vec::new();
+                if let Some(mv) = move_v {
+                    let kfs = parse_kfs(mv, false, "move")?;
+                    tracks_to_add.push(
+                        sculta_core::AnimTrack::new(&target_name, sculta_core::AnimChannel::Translation, interp, kfs)
+                            .map_err(|e| format!("{ctx}: {e}"))?,
+                    );
+                }
+                if let Some(rv) = rot_v {
+                    let kfs = parse_kfs(rv, false, "rot")?;
+                    tracks_to_add.push(
+                        sculta_core::AnimTrack::new(&target_name, sculta_core::AnimChannel::Rotation, interp, kfs)
+                            .map_err(|e| format!("{ctx}: {e}"))?,
+                    );
+                }
+                if let Some(sv) = scale_v {
+                    let kfs = parse_kfs(sv, true, "scale")?;
+                    tracks_to_add.push(
+                        sculta_core::AnimTrack::new(&target_name, sculta_core::AnimChannel::Scale, interp, kfs)
+                            .map_err(|e| format!("{ctx}: {e}"))?,
+                    );
+                }
+                let added_count = tracks_to_add.len();
+                let mut dur = 0.0f64;
+                for tr in tracks_to_add {
+                    dur = self
+                        .scene
+                        .add_anim_track(&clip_name, tr)
+                        .map_err(|e| self.map_scene_err(&ctx, e))?;
+                }
+                self.scene.push_note(format!(
+                    "anim(\"{clip_name}\", {target_name}): {added_count} track(s), dur={dur:.2}s, interp={}",
+                    interp.as_str()
+                ));
+                return finite_result(dur, &ctx);
+            }
+            "anim_clear" => {
+                check_positional_alias_slots(
+                    pos.len(),
+                    &[&["clip", "name"], &["a", "part"], &["b", "obstacle"], &["steps"]],
+                    &kw,
+                    &ctx,
+                )?;
+                let clip_opt: Option<String> = if let Some(v) = pos.first().or_else(|| kw.get("clip")).or_else(|| kw.get("name")) {
+                    Some(v.as_str(&ctx)?.to_string())
+                } else {
+                    None
+                };
+                let resolve_part_name = |pos_idx: usize, k1: &str, k2: &str| -> Result<Option<String>, String> {
+                    if let Some(v) = pos.get(pos_idx) {
+                        match v {
+                            Val::Str(s) => Ok(Some(s.clone())),
+                            Val::Mesh(_) => arg_names
+                                .pos
+                                .get(pos_idx)
+                                .and_then(|o| o.clone())
+                                .map(Some)
+                                .ok_or_else(|| format!("{ctx}: part argument must be a named part identifier or string")),
+                            _ => Err(format!("{ctx}: part argument must be a named part identifier or string")),
+                        }
+                    } else if let Some(v) = kw.get(k1) {
+                        match v {
+                            Val::Str(s) => Ok(Some(s.clone())),
+                            Val::Mesh(_) => arg_names
+                                .kw
+                                .get(k1)
+                                .cloned()
+                                .map(Some)
+                                .ok_or_else(|| format!("{ctx}: '{k1}' must be a named part identifier or string")),
+                            _ => Err(format!("{ctx}: '{k1}' must be a named part identifier or string")),
+                        }
+                    } else if let Some(v) = kw.get(k2) {
+                        match v {
+                            Val::Str(s) => Ok(Some(s.clone())),
+                            Val::Mesh(_) => arg_names
+                                .kw
+                                .get(k2)
+                                .cloned()
+                                .map(Some)
+                                .ok_or_else(|| format!("{ctx}: '{k2}' must be a named part identifier or string")),
+                            _ => Err(format!("{ctx}: '{k2}' must be a named part identifier or string")),
+                        }
+                    } else {
+                        Ok(None)
+                    }
+                };
+                let part_a = resolve_part_name(1, "a", "part")?;
+                let part_b = resolve_part_name(2, "b", "obstacle")?;
+                if part_a.is_some() != part_b.is_some() {
+                    return Err(format!("{ctx}: pass both part a and obstacle b, or omit both to check all animated pairs"));
+                }
+                let steps = whole_count(get_num(3, "steps", Some(16.0))?, &ctx)?;
+                warn_if_clamped(self.scene, "anim_clear", "steps", steps, 2, 256);
+                let pair_ref = match (part_a.as_deref(), part_b.as_deref()) {
+                    (Some(a), Some(b)) => Some((a, b)),
+                    _ => None,
+                };
+                let rep = self
+                    .scene
+                    .anim_clearance(clip_opt.as_deref(), pair_ref, steps)
+                    .map_err(|e| format!("{ctx}: {e}"))?;
+                let clip_label = clip_opt
+                    .as_deref()
+                    .or_else(|| self.scene.animations().keys().next().map(String::as_str))
+                    .unwrap_or("anim");
+                self.scene.push_note(rep.summary(clip_label));
                 return finite_result(rep.min_clearance, &ctx);
             }
             "features" | "facts" => {

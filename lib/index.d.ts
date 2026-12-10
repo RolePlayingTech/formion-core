@@ -216,6 +216,8 @@ export class ScultaSession {
     scene?: boolean;
     markRendered?: boolean;
   }): Uint8Array;
+  /** Freeze this session's scene at animation timestamp `time` (seconds) along `clip` (or first clip). */
+  poseAt(time: number, clip?: string): string;
   /** Whether the loaded WASM module supports deferred render-freshness tracking. */
   canMarkRendered(): boolean;
   /** Record that the current scene revision has been visually rendered (e.g. after writing a PNG). */
@@ -235,7 +237,7 @@ export class ScultaEngine {
   constructor(instance: WebAssembly.Instance, onTrap?: (() => void) | null);
   /** Return the compact language reference or formal GBNF grammar. */
   spec(opts?: EngineSpecOptions): string;
-  /** Return an on-demand domain spec (`deform|curves|uv|normals|remesh|scene|assert`). */
+  /** Return an on-demand domain spec (`deform|curves|uv|normals|remesh|scene|assert|anim`). */
   specTopic(topic: string): string;
   /** Create a new stateful modeling session. */
   createSession(): ScultaSession;
@@ -257,5 +259,5 @@ export function renderPng(code: string, size?: number, opts?: ExportOptions): Pr
 export function drawSvg(code: string, opts?: ExportOptions): Promise<string>;
 /** Return the compact language reference or formal GBNF grammar. */
 export function getSpec(opts?: SpecOptions): Promise<string>;
-/** Return an on-demand domain spec (`deform|curves|uv|normals|remesh|scene|assert`). */
+/** Return an on-demand domain spec (`deform|curves|uv|normals|remesh|scene|assert|anim`). */
 export function getSpecTopic(topic: string, opts?: TopicOptions): Promise<string>;
