@@ -58,3 +58,5 @@ python3 research/scripts/validate_kb.py
 ## License
 
 All contributions are licensed under [GPL-3.0-or-later](LICENSE).
+
+**CI policy:** GitHub Actions workflows are intentionally paused and archived in `.github/workflows-disabled/`. Run all applicable verification gates locally or on explicitly authorized compute; record actual results. Do not restore or enable hosted workflows without owner authorization. A missing CI run is not a passing test.

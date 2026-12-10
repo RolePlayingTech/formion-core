@@ -60,3 +60,5 @@ Tasks intentionally left to Blender or dedicated companion engines (orchestrated
 - Character rigging, skinning, and advanced skeletal animation (`BoneDry` / Blender)
 - Mesh conditioning, collider baking, and PBR texture map baking (`Hullyeah` / Blender)
 - Organic digital sculpting and photorealistic path-traced rendering (`Jolteon` / Blender)
+
+**CI policy:** GitHub Actions are paused. The verification roadmap refers to local or explicitly authorized compute; restoring hosted CI requires owner approval.

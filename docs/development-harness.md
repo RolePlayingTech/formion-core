@@ -60,3 +60,5 @@ Use bench/README.md and tests/e2e/run_e2e.py for the applicable independent chec
 ## Gates and non-goals
 
 Do not relax strict checks, bypass tests, hide failures, silently increase tolerances or remove security guarantees to make metrics look better. Do not claim exact analytic CAD where export falls back to faceted geometry. Changes that alter public APIs require a compatibility plan and parity tests. If an applicable gate cannot run, explain the blocker and mark it unverified rather than treating it as passing. For critical failures, fix or leave the work unmerged with a precise report. No unrelated refactor, blanket rename or dependency upgrade unless it is required by the task.
+
+**CI policy:** GitHub Actions workflows are intentionally paused and archived in `.github/workflows-disabled/`. Run all applicable verification gates locally or on explicitly authorized compute; record actual results. Do not restore or enable hosted workflows without owner authorization. A missing CI run is not a passing test.
