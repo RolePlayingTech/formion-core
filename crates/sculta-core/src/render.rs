@@ -40,6 +40,10 @@ impl Framebuffer {
         self.w = w;
         self.h = h;
         let rgb_len = w * h * 3;
+        const MAX_RETAINED_RGB: usize = 1024 * 1024 * 3;
+        if self.rgb.capacity() > MAX_RETAINED_RGB && rgb_len <= MAX_RETAINED_RGB {
+            self.rgb = Vec::with_capacity(rgb_len);
+        }
         if self.rgb.len() != rgb_len {
             self.rgb.resize(rgb_len, 0);
         }
@@ -65,6 +69,10 @@ impl Framebuffer {
             }
         }
         let z_len = w * h;
+        const MAX_RETAINED_Z: usize = 1024 * 1024;
+        if self.zbuf.capacity() > MAX_RETAINED_Z && z_len <= MAX_RETAINED_Z {
+            self.zbuf = Vec::with_capacity(z_len);
+        }
         if self.zbuf.len() != z_len {
             self.zbuf.resize(z_len, 2.0);
         }
@@ -912,6 +920,9 @@ fn render_views_to_png(
 /// Render one explicitly framed view. The camera's vertical span or field of
 /// view stays fixed when the aspect ratio changes.
 pub fn render_camera_png_bytes(mesh: &PolyMesh, camera: &Camera) -> Result<Vec<u8>, String> {
+    if !mesh.verts.iter().all(|v| v.is_finite()) {
+        return Err("mesh contains non-finite vertex coordinates".into());
+    }
     let frame = Frame::new(camera, mesh)?;
     let clipped = frame.clip(mesh);
     let vp = (0, 0, camera.width as i32, camera.height as i32);
@@ -929,6 +940,9 @@ fn render_framebuffer(
 ) -> Result<Vec<u8>, String> {
     if frame.is_none() && (mesh.faces.is_empty() || mesh.verts.is_empty()) {
         return Err("cannot render empty mesh".into());
+    }
+    if !mesh.verts.iter().all(|v| v.is_finite()) {
+        return Err("mesh contains non-finite vertex coordinates".into());
     }
 
     // Pre-extract indexed triangles with face + corner normals & base colors (avoids re-projecting shared verts per face)
@@ -1088,11 +1102,26 @@ fn render_framebuffer(
                 let vpw = (vp.2 - vp.0) as f64;
                 let vph = (vp.3 - vp.1) as f64;
                 let (u_min, u_max, v_min, v_max, d_min, d_max) = project_view_bounds(&mesh.verts, cam);
+                let u_delta = u_max - u_min;
+                let v_delta = v_max - v_min;
+                let d_delta = d_max - d_min;
+                if !u_min.is_finite()
+                    || !u_max.is_finite()
+                    || !v_min.is_finite()
+                    || !v_max.is_finite()
+                    || !d_min.is_finite()
+                    || !d_max.is_finite()
+                    || !u_delta.is_finite()
+                    || !v_delta.is_finite()
+                    || !d_delta.is_finite()
+                {
+                    return Err("mesh contains non-finite vertex coordinates".into());
+                }
                 let u_mid = 0.5 * (u_min + u_max);
                 let v_mid = 0.5 * (v_min + v_max);
-                let u_span = (u_max - u_min).max(1e-4);
-                let v_span = (v_max - v_min).max(1e-4);
-                let d_span = (d_max - d_min).max(1e-4);
+                let u_span = u_delta.max(1e-4);
+                let v_span = v_delta.max(1e-4);
+                let d_span = d_delta.max(1e-4);
                 let inv_d_span = 1.0 / d_span;
                 let label_pad = 22.0f64.min(vph * 0.12);
                 let scale = (0.86 * vpw / u_span).min(0.86 * (vph - label_pad) / v_span);
@@ -1320,10 +1349,10 @@ pub fn render_view_png(mesh: &PolyMesh, path: &Path, size: usize, view: &str) ->
 
 /// Fast 4-wide SIMD screen-space ambient occlusion (cavity darkening) + outer/step depth silhouette pass.
 fn apply_ssao_and_silhouettes(fb: &mut Framebuffer, vp: (i32, i32, i32, i32)) {
-    let x0 = (vp.0 + 1).max(1) as usize;
-    let x1 = (vp.2 - 1).min(fb.w as i32 - 1) as usize;
-    let y0 = (vp.1 + 1).max(1) as usize;
-    let y1 = (vp.3 - 1).min(fb.h as i32 - 1) as usize;
+    let x0 = vp.0.saturating_add(1).max(1) as usize;
+    let x1 = vp.2.saturating_sub(1).min((fb.w as i32).saturating_sub(1)).max(0) as usize;
+    let y0 = vp.1.saturating_add(1).max(1) as usize;
+    let y1 = vp.3.saturating_sub(1).min((fb.h as i32).saturating_sub(1)).max(0) as usize;
     if x0 >= x1 || y0 >= y1 {
         return;
     }
@@ -1958,8 +1987,15 @@ pub fn render_blueprint_svg_string_with_unit(
     }
 
     // ISO Engineering Title Block
-    let wt_str = if inv.watertight && inv.non_manifold_edges == 0 { "WATERTIGHT (NM=0)" } else { "NON-MANIFOLD" };
-    let esc_title = title.replace('&', "&amp;").replace('<', "&lt;");
+    let valid_solid = inv.is_valid_solid();
+    let wt_str = if valid_solid { "WATERTIGHT (NM=0)" } else { "NON-MANIFOLD" };
+    let wt_color = if valid_solid { "#059669" } else { "#dc2626" };
+    let esc_title = title
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;");
     let version = env!("CARGO_PKG_VERSION");
     svg.push_str(&format!(
         r##"<g font-family="ui-monospace, Menlo, monospace">
@@ -1971,7 +2007,7 @@ pub fn render_blueprint_svg_string_with_unit(
 <text x="628" y="844" font-size="11" fill="#334155">SIZE: {:.3} x {:.3} x {:.3} {unit_sym}</text>
 <text x="628" y="861" font-size="11" fill="#334155">VOL:  {:.4} {unit_sym}^3  |  GENUS: {}</text>
 <text x="912" y="844" font-size="11" fill="#334155">MESH: V={} F={}</text>
-<text x="912" y="861" font-size="11" font-weight="700" fill="#059669">{wt_str}</text>
+<text x="912" y="861" font-size="11" font-weight="700" fill="{wt_color}">{wt_str}</text>
 </g>
 </svg>
 "##,

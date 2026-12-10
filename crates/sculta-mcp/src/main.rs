@@ -20,7 +20,9 @@ use std::time::Instant;
 /// Empty = unrestricted (previous behaviour).
 static ROOTS: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
-use sculta_core::fs_roots::parse_roots_from;
+use sculta_core::fs_roots::{
+    parse_roots_from, read_mcp_frame, McpFrame, MAX_MCP_FRAME_BYTES,
+};
 
 fn check_inside_roots(roots: &[PathBuf], p: &str, what: &str) -> Result<(), String> {
     sculta_core::fs_roots::check_inside_roots(roots, p, what).map_err(|e| format!("ERR: {e}"))
@@ -147,6 +149,8 @@ fn tools_schema() -> Value {
     ])
 }
 
+const MAX_EXPORT_PATHS: usize = 32;
+
 fn collect_eval_out_paths(args: &Value) -> Result<Vec<String>, String> {
     let Some(val) = args.get("out") else {
         return Ok(Vec::new());
@@ -173,6 +177,9 @@ fn collect_eval_out_paths(args: &Value) -> Result<Vec<String>, String> {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "ERR: every entry in 'out' must be a non-empty string".to_string())?;
         if !out.iter().any(|existing| existing == s) {
+            if out.len() >= MAX_EXPORT_PATHS {
+                return Err(format!("ERR: 'out' exceeds maximum of {MAX_EXPORT_PATHS} paths per call"));
+            }
             out.push(s.to_string());
         }
     }
@@ -200,6 +207,9 @@ fn collect_export_paths(args: &Value) -> Result<Vec<String>, String> {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "ERR: every entry in 'paths' must be a non-empty string".to_string())?;
             if !out.iter().any(|existing| existing == s) {
+                if out.len() >= MAX_EXPORT_PATHS {
+                    return Err(format!("ERR: 'paths' exceeds maximum of {MAX_EXPORT_PATHS} paths per call"));
+                }
                 out.push(s.to_string());
             }
         }
@@ -640,69 +650,51 @@ fn write_line(out: &io::Stdout, payload: &Value) -> bool {
     writeln!(lock, "{payload}").is_ok() && lock.flush().is_ok()
 }
 
-const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024; // matches sculta-server's request cap
-
-enum Frame {
-    Line(String),
-    TooLong,
-    Eof,
-}
-
-/// Read one newline-delimited JSON-RPC frame, fenced by `max_bytes`.
-/// An oversized frame is drained up to its newline so the next call starts on
-/// a fresh request; the caller can report the error and keep the session.
-fn read_frame<R: io::BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<Frame> {
-    let mut raw: Vec<u8> = Vec::new();
-    let mut too_long = false;
-    loop {
-        let avail = match reader.fill_buf() {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        if avail.is_empty() {
-            break;
-        }
-        let nl = avail.iter().position(|&b| b == b'\n');
-        let take = nl.map_or(avail.len(), |p| p + 1);
-        if !too_long {
-            if raw.len() + take > max_bytes {
-                too_long = true;
-                raw = Vec::new(); // drop the oversized prefix instead of buffering it
-            } else {
-                raw.extend_from_slice(&avail[..take]);
+fn validate_mcp_cli_args<S: AsRef<str>>(args: &[S]) -> Result<(), String> {
+    let mut i = 0;
+    while i < args.len() {
+        let s = args[i].as_ref();
+        if s == "--root" {
+            if args.get(i + 1).is_none() {
+                return Err("--root needs a folder".into());
             }
+            i += 2;
+        } else if s.starts_with("--root=") {
+            i += 1;
+        } else if s == "--log" {
+            match args.get(i + 1).map(|v| v.as_ref().trim()) {
+                Some(v) if !v.is_empty() => i += 2,
+                _ => return Err("--log needs a file path".into()),
+            }
+        } else if let Some(rest) = s.strip_prefix("--log=") {
+            if rest.trim().is_empty() {
+                return Err("--log needs a file path".into());
+            }
+            i += 1;
+        } else {
+            return Err(format!(
+                "sculta-mcp only accepts --root DIR and --log FILE (got '{s}')"
+            ));
         }
-        reader.consume(take);
-        if nl.is_some() {
-            return frame_from_bytes(raw, too_long);
-        }
     }
-    frame_from_bytes(raw, too_long)
-}
-
-fn frame_from_bytes(raw: Vec<u8>, too_long: bool) -> io::Result<Frame> {
-    if too_long {
-        return Ok(Frame::TooLong);
-    }
-    if raw.is_empty() {
-        return Ok(Frame::Eof);
-    }
-    let line = String::from_utf8(raw)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid utf-8 in frame"))?;
-    Ok(Frame::Line(line))
+    Ok(())
 }
 
 fn main() {
-    let log_path = parse_log_path_from(std::env::args().skip(1), std::env::var("SCULTA_MCP_LOG").ok());
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
     // A blank, bare or missing --root stops the server: dropping it would start with no limit.
-    let roots = match parse_roots_from(std::env::args().skip(1), std::env::var("SCULTA_MCP_ROOT").ok()) {
+    let roots = match parse_roots_from(&cli_args, std::env::var("SCULTA_MCP_ROOT").ok()) {
         Ok(roots) => roots,
         Err(e) => {
             eprintln!("ERR: {e}");
             std::process::exit(2);
         }
     };
+    if let Err(e) = validate_mcp_cli_args(&cli_args) {
+        eprintln!("ERR: {e}");
+        std::process::exit(2);
+    }
+    let log_path = parse_log_path_from(&cli_args, std::env::var("SCULTA_MCP_LOG").ok());
     let _ = ROOTS.set(roots.clone());
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -714,20 +706,31 @@ fn main() {
         // Lock stdin per frame: no stdin/stdout lock is held across handle_tool_call.
         let frame = {
             let mut reader = stdin.lock();
-            match read_frame(&mut reader, MAX_FRAME_BYTES) {
+            match read_mcp_frame(&mut reader, MAX_MCP_FRAME_BYTES) {
                 Ok(frame) => frame,
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                    let err = json!({
+                        "jsonrpc": "2.0",
+                        "id": null,
+                        "error": { "code": -32700, "message": format!("parse error: {e}") }
+                    });
+                    if !write_line(&stdout, &err) {
+                        break;
+                    }
+                    continue;
+                }
                 Err(_) => break,
             }
         };
         let line = match frame {
-            Frame::Eof => break,
-            Frame::TooLong => {
+            McpFrame::Eof => break,
+            McpFrame::TooLong => {
                 let err = json!({
                     "jsonrpc": "2.0",
                     "id": null,
                     "error": {
                         "code": -32600,
-                        "message": format!("request exceeds {MAX_FRAME_BYTES}-byte frame limit")
+                        "message": format!("request exceeds {MAX_MCP_FRAME_BYTES}-byte frame limit")
                     }
                 });
                 if !write_line(&stdout, &err) {
@@ -735,7 +738,7 @@ fn main() {
                 }
                 continue;
             }
-            Frame::Line(line) => line,
+            McpFrame::Line(line) => line,
         };
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -785,12 +788,14 @@ fn main() {
                 rec_seq += 1;
                 let t0 = Instant::now();
                 // Neither stdin nor stdout lock is held across handle_tool_call (avoids lock-order
-                // deadlock with scoped worker threads in boolean.rs), and panics are isolated.
+                // deadlock with scoped worker threads in boolean.rs), and panics roll back Scene state.
+                let panic_tx = scene.begin_transaction();
                 let call_res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     handle_tool_call(&mut scene, name, &args)
                 })) {
                     Ok(res) => res,
                     Err(payload) => {
+                        scene.abort_transaction(panic_tx);
                         let msg = payload
                             .downcast_ref::<&str>()
                             .copied()
@@ -1647,15 +1652,15 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         BufReader::with_capacity(cap, Cursor::new(input.to_vec()))
     }
 
-    fn read<R: io::BufRead>(reader: &mut R, max: usize) -> Frame {
-        read_frame(reader, max).expect("frame read")
+    fn read<R: io::BufRead>(reader: &mut R, max: usize) -> McpFrame {
+        read_mcp_frame(reader, max).expect("frame read")
     }
 
-    fn assert_line(frame: Frame, expected: &str) {
+    fn assert_line(frame: McpFrame, expected: &str) {
         match frame {
-            Frame::Line(line) => assert_eq!(line, expected),
-            Frame::TooLong => panic!("expected a line, got an oversized frame"),
-            Frame::Eof => panic!("expected a line, got eof"),
+            McpFrame::Line(line) => assert_eq!(line, expected),
+            McpFrame::TooLong => panic!("expected a line, got an oversized frame"),
+            McpFrame::Eof => panic!("expected a line, got eof"),
         }
     }
 
@@ -1664,7 +1669,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         let mut r = reader(b"{\"a\":1}\n{\"b\":2}\n", 3);
         assert_line(read(&mut r, 64), "{\"a\":1}\n");
         assert_line(read(&mut r, 64), "{\"b\":2}\n");
-        assert!(matches!(read(&mut r, 64), Frame::Eof));
+        assert!(matches!(read(&mut r, 64), McpFrame::Eof));
     }
 
     #[test]
@@ -1672,7 +1677,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         let mut r = reader(b"abcd\n", 16);
         assert_line(read(&mut r, 5), "abcd\n");
         let mut r = reader(b"abcd\n", 16);
-        assert!(matches!(read(&mut r, 4), Frame::TooLong));
+        assert!(matches!(read(&mut r, 4), McpFrame::TooLong));
     }
 
     #[test]
@@ -1681,19 +1686,34 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         input.push(b'\n');
         input.extend_from_slice(b"{\"ok\":true}\n");
         let mut r = reader(&input, 7);
-        assert!(matches!(read(&mut r, 64), Frame::TooLong));
+        assert!(matches!(read(&mut r, 64), McpFrame::TooLong));
         assert_line(read(&mut r, 64), "{\"ok\":true}\n");
-        assert!(matches!(read(&mut r, 64), Frame::Eof));
+        assert!(matches!(read(&mut r, 64), McpFrame::Eof));
     }
 
     #[test]
     fn unterminated_final_frame_behaves_like_read_line() {
         let mut r = reader(b"last", 2);
         assert_line(read(&mut r, 16), "last");
-        assert!(matches!(read(&mut r, 16), Frame::Eof));
+        assert!(matches!(read(&mut r, 16), McpFrame::Eof));
 
         let mut r = reader(b"0123456789", 4);
-        assert!(matches!(read(&mut r, 8), Frame::TooLong));
-        assert!(matches!(read(&mut r, 8), Frame::Eof));
+        assert!(matches!(read(&mut r, 8), McpFrame::TooLong));
+        assert!(matches!(read(&mut r, 8), McpFrame::Eof));
+    }
+
+    #[test]
+    fn mcp_cli_validation_and_export_path_cap() {
+        assert!(validate_mcp_cli_args(&["--root", "/tmp", "--log", "a.jsonl"]).is_ok());
+        assert!(validate_mcp_cli_args(&["--root=/tmp", "--log=a.jsonl"]).is_ok());
+        assert!(validate_mcp_cli_args(&["--roots", "/tmp"]).is_err());
+        assert!(validate_mcp_cli_args(&["--log"]).is_err());
+        assert!(validate_mcp_cli_args(&["--log="]).is_err());
+
+        let too_many: Vec<String> = (0..=MAX_EXPORT_PATHS).map(|i| format!("out_{i}.png")).collect();
+        let err_eval = collect_eval_out_paths(&json!({ "out": too_many })).unwrap_err();
+        assert!(err_eval.contains("exceeds maximum"), "{err_eval}");
+        let err_exp = collect_export_paths(&json!({ "paths": too_many })).unwrap_err();
+        assert!(err_exp.contains("exceeds maximum"), "{err_exp}");
     }
 }

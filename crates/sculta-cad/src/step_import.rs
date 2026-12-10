@@ -86,6 +86,12 @@ struct RawEntity {
 
 /// Inspect an ISO 10303-21 STEP file without tessellating geometry.
 pub fn inspect_step_bytes(bytes: &[u8]) -> Result<StepDocumentSummary> {
+    if bytes.len() > sculta_core::import::MAX_IMPORT_BYTES {
+        return Err(CadError::StepParse(format!(
+            "STEP input exceeds max size ({} bytes)",
+            sculta_core::import::MAX_IMPORT_BYTES
+        )));
+    }
     let text = std::str::from_utf8(bytes)
         .map_err(|e| CadError::StepParse(format!("STEP input is not valid UTF-8: {e}")))?;
     let doc = ParsedStep::parse(text)?;
@@ -95,6 +101,12 @@ pub fn inspect_step_bytes(bytes: &[u8]) -> Result<StepDocumentSummary> {
 /// Import an ISO 10303-21 STEP file into a [`sculta_core::Scene`] with named parts, AP214 colors,
 /// declared model units, and preserved [`AnalyticSurface`] tags.
 pub fn import_step_bytes(bytes: &[u8]) -> Result<StepImportedScene> {
+    if bytes.len() > sculta_core::import::MAX_IMPORT_BYTES {
+        return Err(CadError::StepParse(format!(
+            "STEP input exceeds max size ({} bytes)",
+            sculta_core::import::MAX_IMPORT_BYTES
+        )));
+    }
     let text = std::str::from_utf8(bytes)
         .map_err(|e| CadError::StepParse(format!("STEP input is not valid UTF-8: {e}")))?;
     let doc = ParsedStep::parse(text)?;

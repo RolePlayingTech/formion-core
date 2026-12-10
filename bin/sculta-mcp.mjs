@@ -7,7 +7,7 @@
  */
 
 import { lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, stat, writeFile } from "node:fs/promises";
 import { delimiter, dirname, extname, isAbsolute, join, parse, sep } from "node:path";
 import { performance } from "node:perf_hooks";
 import { loadSculta } from "../lib/index.mjs";
@@ -89,9 +89,30 @@ function buildToolsSchema(specPipe) {
   ];
 }
 
+function validateCliArgs(argv) {
+  let i = argv[0] === "mcp" ? 1 : 0;
+  while (i < argv.length) {
+    const a = argv[i];
+    if (a === "--root") {
+      if (i + 1 >= argv.length) throw new Error("--root needs a folder");
+      i += 2;
+    } else if (a.startsWith("--root=")) {
+      i += 1;
+    } else if (a === "--log") {
+      if (i + 1 >= argv.length || !argv[i + 1].trim()) throw new Error("--log needs a file path");
+      i += 2;
+    } else if (a.startsWith("--log=")) {
+      if (!a.slice("--log=".length).trim()) throw new Error("--log needs a file path");
+      i += 1;
+    } else {
+      throw new Error(`sculta-mcp only accepts --root DIR and --log FILE (got '${a}')`);
+    }
+  }
+}
+
 function parseRoots(argv, envRoot) {
   const raw = [];
-  for (let i = 0; i < argv.length; i++) {
+  for (let i = argv[0] === "mcp" ? 1 : 0; i < argv.length; i++) {
     if (argv[i] === "--root") {
       if (i + 1 >= argv.length) {
         throw new Error("--root needs a folder");
@@ -125,6 +146,7 @@ function parseRoots(argv, envRoot) {
     }
     dirs.push(resolved);
   }
+  validateCliArgs(argv);
   return { limited: dirs.length > 0, dirs };
 }
 
@@ -141,51 +163,109 @@ const MAX_LINK_HOPS = 40;
  * A path is checked, then opened again by name, so a symlink swapped inside a root between
  * the two can escape. Exploiting that needs a second writer inside the root.
  */
-function realPath(p, hops = 0) {
-  // A drive-relative path ("D:foo" on Windows) is relative to that drive's own folder, not ours.
-  if (!isAbsolute(p) && parse(p).root !== "") return null;
-  const abs = isAbsolute(p) ? p : process.cwd() + sep + p;
-  // Split by hand: path.join and path.resolve would collapse ".." on paper.
-  const top = parse(abs).root;
-  const parts = abs
+function splitPathParts(p) {
+  const top = parse(p).root;
+  const parts = p
     .slice(top.length)
     .split(sep === "\\" ? /[\\/]/ : "/")
     .filter((s) => s !== "" && s !== ".");
-  const tail = [];
-  for (;;) {
-    const cur = top + parts.join(sep);
-    try {
-      return join(realpathSync.native(cur), ...tail);
-    } catch {
-      // Not resolvable as it stands: a dangling link, or a part that does not exist yet.
-    }
-    let isLink = false;
-    try {
-      isLink = lstatSync(cur).isSymbolicLink();
-    } catch {
-      // Does not exist yet.
-    }
-    if (isLink) {
-      if (hops >= MAX_LINK_HOPS) return null;
-      let target;
+  return { top, parts };
+}
+
+function isWindowsNtNamespace(p) {
+  return sep === "\\" && /^[\\/]\?\?[\\/]/.test(p);
+}
+
+function isUnsafeWindowsComponent(comp) {
+  return sep === "\\" && (/[. ]$/.test(comp) || comp.includes(":"));
+}
+
+function realPath(p) {
+  if (!p) return null;
+  if (isWindowsNtNamespace(p)) return null;
+  // A drive-relative path ("D:foo" on Windows) is relative to that drive's own folder, not ours.
+  if (!isAbsolute(p) && parse(p).root !== "") return null;
+  const abs = isAbsolute(p) ? p : process.cwd() + sep + p;
+  const { top, parts } = splitPathParts(abs);
+  if (!top) return null;
+  let cur;
+  try {
+    cur = realpathSync.native(top);
+  } catch {
+    return null;
+  }
+  const queue = [...parts];
+  let missing = false;
+  let hops = 0;
+
+  while (queue.length > 0) {
+    const comp = queue.shift();
+    if (comp === "..") {
+      if (missing) return null;
       try {
-        target = readlinkSync(cur);
+        if (!statSync(cur).isDirectory()) return null;
       } catch {
         return null;
       }
-      if (!isAbsolute(target) && parse(target).root !== "") return null;
-      // A rooted target with no drive (\foo on Windows) stays on the link's drive.
-      const noDrive = sep === "\\" && /^[\\/](?![\\/])/.test(target);
-      const next = !isAbsolute(target)
-        ? top + [...parts.slice(0, -1), target].join(sep)
-        : noDrive
-          ? top.replace(/[\\/]+$/, "") + target
-          : target;
-      return realPath([next, ...tail].join(sep), hops + 1);
+      cur = dirname(cur);
+      continue;
     }
-    if (parts.length === 0 || parts[parts.length - 1] === "..") return null;
-    tail.unshift(parts.pop());
+    if (isUnsafeWindowsComponent(comp)) return null;
+    if (missing) {
+      cur = join(cur, comp);
+      continue;
+    }
+    const cand = join(cur, comp);
+    let isLink = false;
+    try {
+      isLink = lstatSync(cand).isSymbolicLink();
+    } catch {
+      // Does not exist yet (or unreadable).
+    }
+    if (isLink) {
+      if (++hops > MAX_LINK_HOPS) return null;
+      let target;
+      try {
+        target = readlinkSync(cand);
+      } catch {
+        return null;
+      }
+      if (isWindowsNtNamespace(target)) return null;
+      if (!isAbsolute(target) && parse(target).root !== "") return null;
+      const noDrive = sep === "\\" && /^[\\/](?![\\/])/.test(target);
+      const { top: tTop, parts: tParts } = splitPathParts(target);
+      if (isAbsolute(target)) {
+        const base = noDrive ? parse(cur).root : tTop;
+        try {
+          cur = realpathSync.native(base);
+        } catch {
+          return null;
+        }
+      }
+      queue.unshift(...tParts);
+      continue;
+    }
+    try {
+      cur = realpathSync.native(cand);
+      continue;
+    } catch {
+      // Does not exist yet (or inaccessible).
+    }
+    try {
+      lstatSync(cand);
+      // Exists on disk yet realpath failed -> fail closed.
+      return null;
+    } catch (err) {
+      if (err && err.code === "ENOENT") {
+        cur = cand;
+        missing = true;
+      } else {
+        // Non-ENOENT (EACCES, ENOTDIR, etc.) -> fail closed.
+        return null;
+      }
+    }
   }
+  return cur;
 }
 
 // Opt-in file-access roots (`--root DIR`, repeatable, or `SCULTA_MCP_ROOT=DIR[:DIR]`).
@@ -231,6 +311,8 @@ function parseLogPath(argv, envLog) {
   return envVal || null;
 }
 
+const MAX_EXPORT_PATHS = 32;
+
 function collectEvalOutPaths(args) {
   if (args?.out == null) return [];
   if (typeof args.out === "string") {
@@ -247,7 +329,12 @@ function collectEvalOutPaths(args) {
       throw new Error("every entry in 'out' must be a non-empty string");
     }
     const s = item.trim();
-    if (!out.includes(s)) out.push(s);
+    if (!out.includes(s)) {
+      if (out.length >= MAX_EXPORT_PATHS) {
+        throw new Error(`'out' exceeds maximum of ${MAX_EXPORT_PATHS} paths per call`);
+      }
+      out.push(s);
+    }
   }
   return out;
 }
@@ -269,7 +356,12 @@ function collectExportPaths(args) {
         throw new Error("every entry in 'paths' must be a non-empty string");
       }
       const s = item.trim();
-      if (!out.includes(s)) out.push(s);
+      if (!out.includes(s)) {
+        if (out.length >= MAX_EXPORT_PATHS) {
+          throw new Error(`'paths' exceeds maximum of ${MAX_EXPORT_PATHS} paths per call`);
+        }
+        out.push(s);
+      }
     }
   }
   if (out.length === 0) {
@@ -389,18 +481,81 @@ function consumedHelperExportNote(session, isScene) {
   return `note: scene includes ${helpers.length} consumed helper(s) [${helpers.join(", ")}]; prefix with '_' or del() to omit`;
 }
 
+const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
+
+function stripHashComments(code) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < code.length; i += 1) {
+    const ch = code[i];
+    if (quote !== null) {
+      out += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "#") {
+      while (i < code.length && code[i] !== "\n") i += 1;
+      if (i < code.length) out += "\n";
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+async function readRegularFileBounded(path, maxBytes) {
+  const info = await stat(path);
+  if (!info.isFile()) {
+    throw new Error(`asset '${path}' is not a regular file`);
+  }
+  if (info.size > maxBytes) {
+    throw new Error(`asset '${path}' exceeds max import size (${maxBytes} bytes)`);
+  }
+  const fh = await open(path, "r");
+  try {
+    const chunks = [];
+    let total = 0;
+    const buf = Buffer.allocUnsafe(Math.min(Math.max(info.size, 4096), 256 * 1024));
+    for (;;) {
+      const { bytesRead } = await fh.read(buf, 0, buf.length, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new Error(`asset '${path}' exceeds max import size (${maxBytes} bytes)`);
+      }
+      chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    await fh.close();
+  }
+}
+
 async function preloadLocalAssets(session, code) {
-  const re = /\b(?:load|import)\s*\(\s*(?:(?:path|file)\s*=\s*)?["']([^"']+)["']/g;
+  const cleaned = stripHashComments(code);
+  const re = /\b(?:load_scene|load_solid|load|import)\s*\(\s*(?:(?:path|file)\s*=\s*)?["']([^"']+)["']/g;
   const seen = new Set();
-  for (const m of code.matchAll(re)) {
+  for (const m of cleaned.matchAll(re)) {
     const key = m[1].trim();
     if (!key || seen.has(key)) continue;
     seen.add(key);
     assertInsideRoots(key, "load() path");
     try {
-      const bytes = await readFile(key);
+      const bytes = await readRegularFileBounded(key, MAX_IMPORT_BYTES);
       session.insertAsset(key, bytes);
-    } catch {
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes("exceeds max import size") ||
+          err.message.includes("is not a regular file"))
+      ) {
+        throw err;
+      }
       // Let Sculta's own load() report missing/invalid files cleanly
     }
   }

@@ -106,6 +106,7 @@ export interface ScultaCylindricalFeature {
 
 export interface ScultaWallThickness {
   min: number;
+  p01: number;
   median: number;
   samples: number;
 }
@@ -188,7 +189,7 @@ export class ScultaSession {
   /** Set the session model unit (`m`, `cm`, `mm`, `um`, `in`, `ft`). */
   setUnit(unit: ScultaUnit | string): string;
   /** Attach an in-memory binary asset (`.glb`, `.obj`, `.stl`) for `load("name")` calls in WASM. */
-  insertAsset(name: string, bytes: Uint8Array): string;
+  insertAsset(name: string, bytes: Uint8Array | ArrayBuffer | ArrayLike<number>): string;
   /** Evaluate a modeling script transactionally and return invariants + diff. */
   eval(code: string, opts?: SessionEvalOptions): ScultaObservation;
   /** Inspect current scene invariants without mutating state. */

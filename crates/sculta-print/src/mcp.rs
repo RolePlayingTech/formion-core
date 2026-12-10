@@ -553,15 +553,47 @@ pub fn run_mcp_stdio() -> crate::Result<()> {
 
 /// Run the stdio server with file access limited to `roots` (empty = unrestricted).
 pub fn run_mcp_stdio_with_roots(roots: &[PathBuf]) -> crate::Result<()> {
+    use sculta_core::fs_roots::{read_mcp_frame, McpFrame, MAX_MCP_FRAME_BYTES};
     let stdin = io::stdin();
     let stdout = io::stdout();
 
     loop {
-        let mut line = String::new();
-        let n = stdin.read_line(&mut line)?;
-        if n == 0 {
-            break;
-        }
+        let frame = {
+            let mut reader = stdin.lock();
+            match read_mcp_frame(&mut reader, MAX_MCP_FRAME_BYTES) {
+                Ok(f) => f,
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                    let err = json!({
+                        "jsonrpc": "2.0",
+                        "id": null,
+                        "error": { "code": -32700, "message": format!("parse error: {e}") }
+                    });
+                    let mut out = io::BufWriter::new(stdout.lock());
+                    writeln!(out, "{err}")?;
+                    out.flush()?;
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        };
+        let line = match frame {
+            McpFrame::Eof => break,
+            McpFrame::TooLong => {
+                let err = json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": {
+                        "code": -32600,
+                        "message": format!("request exceeds {MAX_MCP_FRAME_BYTES}-byte frame limit")
+                    }
+                });
+                let mut out = io::BufWriter::new(stdout.lock());
+                writeln!(out, "{err}")?;
+                out.flush()?;
+                continue;
+            }
+            McpFrame::Line(line) => line,
+        };
         if let Some(resp) = handle_jsonrpc_request_with_roots(&line, roots) {
             let mut out = io::BufWriter::new(stdout.lock());
             writeln!(out, "{resp}")?;

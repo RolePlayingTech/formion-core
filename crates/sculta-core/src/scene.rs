@@ -379,38 +379,50 @@ impl Scene {
         if self.fs_import_root.is_none() && extra_roots.is_empty() {
             return Ok(target.to_owned());
         }
-        let canon_file = std::fs::canonicalize(target)
-            .map_err(|e| format!("cannot resolve import path '{path_or_key}': {e}"))?;
+        let mut allowed = false;
+        let resolved = crate::fs_roots::canonical_path(target).ok();
         if let Some(root) = &self.fs_import_root {
             let canon_root = std::fs::canonicalize(root)
                 .map_err(|e| format!("invalid filesystem import root '{}': {e}", root.display()))?;
-            if canon_file.starts_with(&canon_root) {
-                return Ok(canon_file);
+            if let Some(ref real) = resolved {
+                if crate::fs_roots::path_is_inside_root(real, &canon_root) {
+                    allowed = true;
+                }
             }
-            if extra_roots.is_empty() {
+            if !allowed && extra_roots.is_empty() {
                 return Err(format!(
                     "filesystem import path '{path_or_key}' escapes allowed directory '{}'",
                     root.display()
                 ));
             }
         }
-        for root in extra_roots {
-            if let Ok(canon_root) = std::fs::canonicalize(root) {
-                if canon_file.starts_with(&canon_root) {
-                    return Ok(canon_file);
+        if !allowed {
+            if let Some(ref real) = resolved {
+                for root in extra_roots {
+                    if let Ok(canon_root) = std::fs::canonicalize(root) {
+                        if crate::fs_roots::path_is_inside_root(real, &canon_root) {
+                            allowed = true;
+                            break;
+                        }
+                    }
                 }
             }
         }
-        let list: Vec<String> = self
-            .fs_import_root
-            .iter()
-            .chain(extra_roots.iter())
-            .map(|r| r.display().to_string())
-            .collect();
-        Err(format!(
-            "filesystem import path '{path_or_key}' is outside the allowed --root folder(s): {}",
-            list.join(", ")
-        ))
+        if !allowed {
+            let list: Vec<String> = self
+                .fs_import_root
+                .iter()
+                .chain(extra_roots.iter())
+                .map(|r| r.display().to_string())
+                .collect();
+            return Err(format!(
+                "filesystem import path '{path_or_key}' is outside the allowed --root folder(s): {}",
+                list.join(", ")
+            ));
+        }
+        let real = resolved.ok_or_else(|| format!("cannot resolve import path '{path_or_key}'"))?;
+        std::fs::canonicalize(&real)
+            .map_err(|e| format!("cannot resolve import path '{path_or_key}': {e}"))
     }
 
     /// Read a GLB as named, static CAD parts. Positions use the current scene's unit.

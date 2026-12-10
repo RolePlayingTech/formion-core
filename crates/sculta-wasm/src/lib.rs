@@ -452,8 +452,9 @@ pub unsafe extern "C" fn sculta_session_tx(
                 let tag = tag_opt.as_deref().unwrap_or("default");
                 scene.checkpoint(tag);
                 Ok(format!(
-                    "OK checkpoint '{tag}' saved (parts={})",
-                    scene.part_names().len()
+                    "OK checkpoint '{tag}' saved (parts={}, rev=r{})",
+                    scene.part_names().len(),
+                    scene.revision()
                 ))
             }
             "rollback" => {
@@ -537,7 +538,10 @@ pub unsafe extern "C" fn sculta_session_export(
                 sculta_core::render::render_quad_png_bytes(&mesh, sz)
             }
             "svg" => {
-                let title = part_opt.as_deref().unwrap_or("SCULTA PART");
+                let title = part_opt
+                    .as_deref()
+                    .or_else(|| scene.last_part_name())
+                    .unwrap_or("SCULTA PART");
                 sculta_core::render::render_blueprint_svg_string_with_unit(&mesh, title, scene.unit)
                     .map(|svg| svg.into_bytes())
             }

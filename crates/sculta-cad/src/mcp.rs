@@ -16,7 +16,7 @@ use crate::step_import::{import_step_bytes, inspect_step_bytes};
 use crate::{export_scene_to_path, load_cad_path_or_inline_with_roots, LoadedCadInput};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub fn tools_list_json() -> Value {
@@ -129,12 +129,48 @@ pub fn run_stdio_server() -> io::Result<()> {
 
 /// Run the stdio server with tool file reads and writes limited to `roots` (empty = unrestricted).
 pub fn run_stdio_server_with_roots(roots: &[PathBuf]) -> io::Result<()> {
+    use sculta_core::fs_roots::{read_mcp_frame, McpFrame, MAX_MCP_FRAME_BYTES};
     let stdin = io::stdin();
     let stdout = io::stdout();
-    let mut out = stdout.lock();
 
-    for line in stdin.lock().lines() {
-        let line = line?;
+    loop {
+        // Lock stdin per frame and stdout per write: never hold locks across tool execution.
+        let frame = {
+            let mut reader = stdin.lock();
+            match read_mcp_frame(&mut reader, MAX_MCP_FRAME_BYTES) {
+                Ok(f) => f,
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                    let err = json!({
+                        "jsonrpc": "2.0",
+                        "id": Value::Null,
+                        "error": { "code": -32700, "message": format!("Parse error: {e}") }
+                    });
+                    let mut out = io::BufWriter::new(stdout.lock());
+                    writeln!(out, "{err}")?;
+                    out.flush()?;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        let line = match frame {
+            McpFrame::Eof => break,
+            McpFrame::TooLong => {
+                let err = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": {
+                        "code": -32600,
+                        "message": format!("request exceeds {MAX_MCP_FRAME_BYTES}-byte frame limit")
+                    }
+                });
+                let mut out = io::BufWriter::new(stdout.lock());
+                writeln!(out, "{err}")?;
+                out.flush()?;
+                continue;
+            }
+            McpFrame::Line(line) => line,
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -147,12 +183,14 @@ pub fn run_stdio_server_with_roots(roots: &[PathBuf]) -> io::Result<()> {
                     "id": Value::Null,
                     "error": { "code": -32700, "message": format!("Parse error: {e}") }
                 });
+                let mut out = io::BufWriter::new(stdout.lock());
                 writeln!(out, "{err}")?;
                 out.flush()?;
                 continue;
             }
         };
         if let Some(resp) = handle_request_with_roots(&req, roots) {
+            let mut out = io::BufWriter::new(stdout.lock());
             writeln!(out, "{resp}")?;
             out.flush()?;
         }
@@ -204,9 +242,22 @@ pub fn handle_request_with_roots(req: &Value, roots: &[PathBuf]) -> Option<Value
             let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
             let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            let (payload, is_error) = match dispatch_tool(tool_name, &args, roots) {
-                Ok(val) => (val, false),
-                Err(msg) => (json!({ "error": msg }), true),
+            let (payload, is_error) = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                || dispatch_tool(tool_name, &args, roots),
+            )) {
+                Ok(Ok(val)) => (val, false),
+                Ok(Err(msg)) => (json!({ "error": msg }), true),
+                Err(panic_payload) => {
+                    let msg = panic_payload
+                        .downcast_ref::<&str>()
+                        .copied()
+                        .or_else(|| panic_payload.downcast_ref::<String>().map(String::as_str))
+                        .unwrap_or("internal panic");
+                    (
+                        json!({ "error": format!("internal panic in tool '{tool_name}': {msg}") }),
+                        true,
+                    )
+                }
             };
             let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into());
             Some(json!({
@@ -253,18 +304,39 @@ fn load_step_bytes_arg(args: &Value, roots: &[PathBuf]) -> std::result::Result<V
         return Ok(trimmed.as_bytes().to_vec());
     }
     check_root(roots, trimmed, "input path")?;
-    std::fs::read(Path::new(trimmed)).map_err(|e| format!("failed to read '{trimmed}': {e}"))
+    sculta_core::import::read_file_bounded(
+        Path::new(trimmed),
+        sculta_core::import::MAX_IMPORT_BYTES,
+        "STEP file",
+    )
 }
 
 fn load_script_text_arg(args: &Value, roots: &[PathBuf]) -> std::result::Result<String, String> {
     let input = req_str(args, "input")?;
     let trimmed = input.trim();
-    if !trimmed.contains('\n') {
+    if crate::looks_like_cad_path(trimmed) {
+        check_root(roots, trimmed, "input path")?;
+        let bytes = sculta_core::import::read_file_bounded(
+            Path::new(trimmed),
+            sculta_core::import::MAX_IMPORT_BYTES,
+            "script file",
+        )?;
+        return String::from_utf8(bytes)
+            .map_err(|e| format!("failed to decode '{trimmed}' as UTF-8: {e}"));
+    }
+    if !trimmed.contains('\n')
+        && !trimmed.contains('\r')
+        && (roots.is_empty() || check_root(roots, trimmed, "input path").is_ok())
+    {
         let p = Path::new(trimmed);
         if p.exists() && p.is_file() {
-            check_root(roots, trimmed, "input path")?;
-            return std::fs::read_to_string(p)
-                .map_err(|e| format!("failed to read '{trimmed}': {e}"));
+            let bytes = sculta_core::import::read_file_bounded(
+                p,
+                sculta_core::import::MAX_IMPORT_BYTES,
+                "script file",
+            )?;
+            return String::from_utf8(bytes)
+                .map_err(|e| format!("failed to decode '{trimmed}' as UTF-8: {e}"));
         }
     }
     Ok(input.to_string())
@@ -308,10 +380,18 @@ fn tool_cnc_check(args: &Value, roots: &[PathBuf]) -> std::result::Result<Value,
     if let Some(mat) = opt_str(args, "material") {
         opts.material = CncMaterial::parse(mat).map_err(|e| e.to_string())?;
     }
-    if let Some(r) = args.get("min_endmill_radius_mm").and_then(|v| v.as_f64()) {
+    if let Some(r_val) = args.get("min_endmill_radius_mm").filter(|v| !v.is_null()) {
+        let r = r_val
+            .as_f64()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .ok_or_else(|| "'min_endmill_radius_mm' must be a positive finite number".to_string())?;
         opts.min_endmill_radius_mm = r;
     }
-    if let Some(s) = args.get("scale_to_mm").and_then(|v| v.as_f64()) {
+    if let Some(s_val) = args.get("scale_to_mm").filter(|v| !v.is_null()) {
+        let s = s_val
+            .as_f64()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .ok_or_else(|| "'scale_to_mm' must be a positive finite number".to_string())?;
         opts.scale_to_mm = s;
     }
     let loaded = load_cad_path_or_inline_with_roots(input, roots).map_err(|e| e.to_string())?;
@@ -463,4 +543,43 @@ fn req_str<'a>(args: &'a Value, key: &str) -> std::result::Result<&'a str, Strin
 
 fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(|v| v.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cnc_check_accepts_inline_comment_extension_and_null_optionals() {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "cad_cnc_check",
+                "arguments": {
+                    "input": "body = box(20, 20, 10) # bracket.step",
+                    "min_endmill_radius_mm": null,
+                    "scale_to_mm": null
+                }
+            }
+        });
+        let resp = handle_request(&req).expect("response");
+        assert_eq!(resp["result"]["isError"], false, "{resp}");
+
+        let bad = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "cad_cnc_check",
+                "arguments": {
+                    "input": "body = box(20, 20, 10)",
+                    "min_endmill_radius_mm": -1.0
+                }
+            }
+        });
+        let bad_resp = handle_request(&bad).expect("response");
+        assert_eq!(bad_resp["result"]["isError"], true, "{bad_resp}");
+    }
 }

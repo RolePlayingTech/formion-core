@@ -737,6 +737,7 @@ section(flange, 0.0)
     [[], delimiter, "--root '' is not a folder"],
     [[], `${rootDir}${delimiter}`, "--root '' is not a folder"],
     [["--root", rootDir, "--root="], undefined, "--root '' is not a folder"],
+    [["--roots", rootDir], undefined, "only accepts --root DIR"],
   ];
   for (const [argv, envRoot, expectedMsg] of badRootCases) {
     const env = { ...process.env };
@@ -783,11 +784,20 @@ section(flange, 0.0)
       throw err;
     }
   }
+  const sneakPath = `${rootDir}${process.platform === "win32" ? "\\" : "/"}missing${process.platform === "win32" ? "\\..\\" : "/../"}link${process.platform === "win32" ? "\\" : "/"}via-sneak.stl`;
   const rootReqs = [
     { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "eval", arguments: { code: "r = box(1,1,1)", out: [join(rootDir, "in.stl"), join(outsideDir, "out.stl")] } } },
     { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "export", arguments: { path: join(rootDir, "link", "via-link.stl") } } },
     { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "export", arguments: { path: join(rootDir, "..", "outside", "dotdot.stl") } } },
     { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "eval", arguments: { code: `l = load(${JSON.stringify(join(outsideDir, "t.obj"))})` } } },
+    { jsonrpc: "2.0", id: 45, method: "tools/call", params: { name: "export", arguments: { path: sneakPath } } },
+    ...(process.platform === "win32"
+      ? [
+          { jsonrpc: "2.0", id: 46, method: "tools/call", params: { name: "export", arguments: { path: `${rootDir}\\link.\\pwn.stl` } } },
+          { jsonrpc: "2.0", id: 47, method: "tools/call", params: { name: "export", arguments: { path: `\\??\\D:\\outside\\pwn.stl` } } },
+          { jsonrpc: "2.0", id: 48, method: "tools/call", params: { name: "export", arguments: { path: `${rootDir}\\out.stl:ads` } } },
+        ]
+      : []),
     ...(hasFileSymlink
       ? [{ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "export", arguments: { path: join(rootDir, "dangling.stl") } } }]
       : []),
@@ -809,7 +819,7 @@ section(flange, 0.0)
     child.stdin.write(rootReqs.map((r) => JSON.stringify(r)).join("\n") + "\n");
     child.stdin.end();
   });
-  const blockedCount = hasFileSymlink ? 5 : 4;
+  const blockedCount = (hasFileSymlink ? 6 : 5) + (process.platform === "win32" ? 3 : 0);
   for (let i = 0; i < blockedCount; i++) {
     assert.equal(rootResponses[i].result.isError, true, rootResponses[i].result.content[0].text);
     assert.ok(rootResponses[i].result.content[0].text.includes("outside the allowed --root"), rootResponses[i].result.content[0].text);
@@ -852,7 +862,30 @@ section(flange, 0.0)
     assert.equal(existsSync(join(tmp, "newdir")), false, `.blend export left the root: ${blendText}`);
     assert.ok(existsSync(join(rootDir, "x", "newdir", "b.blend")), blendText);
   }
-  console.log("PASS 6/6: MCP --root confinement (fail-closed args, frame limit, writes, symlinks, load())");
+
+  // Parity checks: commented load() is ignored, load_scene() preloads inside --root,
+  // tx checkpoint includes rev=rN, and size=0 clamps to 128x128 (not 512x512).
+  {
+    const sampleGlb = join(rootDir, "sample.glb");
+    const parityReqs = [
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "eval", arguments: { code: `# load(${JSON.stringify(join(outsideDir, "ignored.glb"))})\nb = box(1,1,1)`, out: [sampleGlb] } } },
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "tx", arguments: { action: "checkpoint", tag: "v1" } } },
+      { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "eval", arguments: { code: `load_scene(${JSON.stringify(sampleGlb)})` } } },
+      { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "export", arguments: { path: join(rootDir, "tiny.png"), size: 0, view: "iso" } } },
+    ];
+    const parityRun = spawnSync(process.execPath, [mcpBin, "--root", rootDir], {
+      input: parityReqs.map((r) => JSON.stringify(r)).join("\n") + "\n",
+      encoding: "utf-8",
+    });
+    assert.equal(parityRun.status, 0, parityRun.stderr);
+    const [rComment, rCkpt, rLoadScene, rTiny] = parityRun.stdout.trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(rComment.result.isError, false, rComment.result.content[0].text);
+    assert.match(rCkpt.result.content[0].text, /rev=r\d+/, rCkpt.result.content[0].text);
+    assert.equal(rLoadScene.result.isError, false, rLoadScene.result.content[0].text);
+    assert.equal(rTiny.result.isError, false, rTiny.result.content[0].text);
+    assert.ok(rTiny.result.content[0].text.includes("128x128"), rTiny.result.content[0].text);
+  }
+  console.log("PASS 6/6: MCP --root confinement (fail-closed args, frame limit, writes, symlinks, load(), parity)");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

@@ -310,15 +310,30 @@ impl NurbsSurface {
     }
 }
 
+const MAX_STEP_KNOTS: usize = 4_096;
+
 fn expand_step_knots(mults: &[usize], unique: &[f64]) -> Result<Vec<f64>> {
     if mults.len() != unique.len() || mults.is_empty() {
         return Err(CadError::Nurbs(
             "STEP knot multiplicities and knot values must be non-empty with equal length".into(),
         ));
     }
-    let total: usize = mults.iter().sum();
+    let mut total: usize = 0;
+    for &m in mults {
+        total = total
+            .checked_add(m)
+            .filter(|&t| t <= MAX_STEP_KNOTS)
+            .ok_or_else(|| {
+                CadError::Nurbs(format!(
+                    "STEP knot vector length exceeds safety cap ({MAX_STEP_KNOTS})"
+                ))
+            })?;
+    }
     let mut out = Vec::with_capacity(total);
     for (&m, &k) in mults.iter().zip(unique.iter()) {
+        if !k.is_finite() {
+            return Err(CadError::Nurbs("STEP knot value must be finite".into()));
+        }
         for _ in 0..m {
             out.push(k);
         }
@@ -416,4 +431,21 @@ fn basis_and_first_deriv(span: usize, u: f64, p: usize, knots: &[f64]) -> (Vec<f
         d_vals[r] = pf * d;
     }
     (n_vals, d_vals)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_step_knots_rejects_huge_multiplicity_and_non_finite() {
+        let err = expand_step_knots(&[1_000_000_000], &[0.0]).unwrap_err();
+        assert!(err.to_string().contains("safety cap"), "{err}");
+
+        let err2 = expand_step_knots(&[usize::MAX, 1], &[0.0, 1.0]).unwrap_err();
+        assert!(err2.to_string().contains("safety cap"), "{err2}");
+
+        let err3 = expand_step_knots(&[2], &[f64::NAN]).unwrap_err();
+        assert!(err3.to_string().contains("finite"), "{err3}");
+    }
 }

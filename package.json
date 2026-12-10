@@ -51,6 +51,7 @@
     "docs/",
     "SKILL.md",
     "AGENTS.md",
+    "PROVENANCE.md",
     "llms.txt",
     "README.md",
     "LICENSE"

@@ -2157,7 +2157,7 @@ pub fn export_mesh_bytes_with_unit(mesh: &PolyMesh, ext: &str, unit: Unit) -> Re
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), String> {
     use std::process::Command;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::AtomicU64;
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -2192,21 +2192,33 @@ pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), St
         _ => raw_out,
     };
 
-    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_glb = std::env::temp_dir().join(format!(
-        "sculta_blend_bridge_{}_{}.glb",
-        std::process::id(),
-        seq
-    ));
-    std::fs::write(&tmp_glb, glb_bytes)
-        .map_err(|e| format!("write temp glb {}: {e}", tmp_glb.display()))?;
+    let tmp_dir = create_private_blend_temp_dir(&COUNTER)?;
+    struct TempDirGuard(std::path::PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _guard = TempDirGuard(tmp_dir.clone());
+    let tmp_glb = tmp_dir.join("scene.glb");
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_glb)
+            .map_err(|e| format!("create temp glb {}: {e}", tmp_glb.display()))?;
+        f.write_all(glb_bytes)
+            .map_err(|e| format!("write temp glb {}: {e}", tmp_glb.display()))?;
+    }
 
+    let tmp_glb_json = serde_json::to_string(&tmp_glb.to_string_lossy().as_ref())
+        .map_err(|e| format!("encode temp glb path: {e}"))?;
+    let abs_out_json = serde_json::to_string(&abs_out.to_string_lossy().as_ref())
+        .map_err(|e| format!("encode output path: {e}"))?;
     let py = format!(
         "import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); \
-         bpy.ops.import_scene.gltf(filepath={:?}); \
-         bpy.ops.wm.save_as_mainfile(filepath={:?})",
-        tmp_glb.to_string_lossy(),
-        abs_out.to_string_lossy()
+         bpy.ops.import_scene.gltf(filepath={tmp_glb_json}); \
+         bpy.ops.wm.save_as_mainfile(filepath={abs_out_json})"
     );
 
     let candidates: Vec<String> = match std::env::var("BLENDER_BIN") {
@@ -2243,22 +2255,40 @@ pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), St
             .spawn()
         {
             Ok(mut child) => {
+                // Drain stdout and stderr concurrently (capture up to 1 MiB, discard overflow)
+                // so Blender cannot deadlock or abort with SIGPIPE/BrokenPipeError on verbose output.
+                let out_reader = child.stdout.take().map(|mut pipe| {
+                    std::thread::spawn(move || {
+                        use std::io::Read;
+                        let mut buf = Vec::new();
+                        let _ = (&mut pipe).take(1024 * 1024).read_to_end(&mut buf);
+                        let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+                        buf
+                    })
+                });
+                let err_reader = child.stderr.take().map(|mut pipe| {
+                    std::thread::spawn(move || {
+                        use std::io::Read;
+                        let mut buf = Vec::new();
+                        let _ = (&mut pipe).take(1024 * 1024).read_to_end(&mut buf);
+                        let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+                        buf
+                    })
+                });
                 let start = std::time::Instant::now();
-                loop {
+                let status = loop {
                     match child.try_wait() {
-                        Ok(Some(_)) => {
-                            let output = child.wait_with_output().map_err(|e| {
-                                let _ = std::fs::remove_file(&tmp_glb);
-                                format!("failed to read Blender bridge output ({bin}): {e}")
-                            })?;
-                            result = Some((bin.as_str(), output));
-                            break;
-                        }
+                        Ok(Some(st)) => break st,
                         Ok(None) => {
                             if start.elapsed() >= timeout {
                                 let _ = child.kill();
                                 let _ = child.wait();
-                                let _ = std::fs::remove_file(&tmp_glb);
+                                if let Some(t) = out_reader {
+                                    let _ = t.join();
+                                }
+                                if let Some(t) = err_reader {
+                                    let _ = t.join();
+                                }
                                 return Err(format!(
                                     "Blender .blend export timed out after {timeout_secs}s ({bin})"
                                 ));
@@ -2268,11 +2298,26 @@ pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), St
                         Err(e) => {
                             let _ = child.kill();
                             let _ = child.wait();
-                            let _ = std::fs::remove_file(&tmp_glb);
+                            if let Some(t) = out_reader {
+                                let _ = t.join();
+                            }
+                            if let Some(t) = err_reader {
+                                let _ = t.join();
+                            }
                             return Err(format!("failed waiting on Blender bridge ({bin}): {e}"));
                         }
                     }
-                }
+                };
+                let stdout = out_reader.and_then(|t| t.join().ok()).unwrap_or_default();
+                let stderr = err_reader.and_then(|t| t.join().ok()).unwrap_or_default();
+                result = Some((
+                    bin.as_str(),
+                    std::process::Output {
+                        status,
+                        stdout,
+                        stderr,
+                    },
+                ));
                 break;
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -2280,13 +2325,10 @@ pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), St
                 continue;
             }
             Err(e) => {
-                let _ = std::fs::remove_file(&tmp_glb);
                 return Err(format!("failed to invoke Blender bridge ({bin}): {e}"));
             }
         }
     }
-    let _ = std::fs::remove_file(&tmp_glb);
-
     let Some((bin, output)) = result else {
         let tried = candidates.join(", ");
         let hint = if last_not_found {
@@ -2306,6 +2348,36 @@ pub fn write_blend_from_glb_bytes(glb_bytes: &[u8], out: &Path) -> Result<(), St
         return Err(format!("Blender .blend export failed ({bin}): {detail}"));
     }
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn create_private_blend_temp_dir(
+    counter: &std::sync::atomic::AtomicU64,
+) -> Result<std::path::PathBuf, String> {
+    use std::sync::atomic::Ordering;
+    let base = std::env::temp_dir();
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for attempt in 0..32u64 {
+        let seq = counter.fetch_add(1, Ordering::Relaxed);
+        let dir = base.join(format!("sculta_blend_bridge_{pid}_{nanos}_{seq}_{attempt}"));
+        #[cfg(unix)]
+        let res = {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&dir)
+        };
+        #[cfg(not(unix))]
+        let res = std::fs::create_dir(&dir);
+        match res {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("create temp dir {}: {e}", dir.display())),
+        }
+    }
+    Err("could not create unique temporary directory for Blender bridge".into())
 }
 
 /// Export a PolyMesh to a Blender `.blend` file via the optional Blender CLI bridge.

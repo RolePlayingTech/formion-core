@@ -85,7 +85,18 @@ pub fn load_cad_path_with_roots(path: &Path, roots: &[PathBuf]) -> Result<Loaded
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let bytes = std::fs::read(path)?;
+    let bytes = sculta_core::import::read_file_bounded_io(
+        path,
+        sculta_core::import::MAX_IMPORT_BYTES,
+        "CAD input file",
+    )
+    .map_err(|e| {
+        if e.kind() == std::io::ErrorKind::InvalidData {
+            CadError::InvalidGeometry(e.to_string())
+        } else {
+            CadError::Io(e)
+        }
+    })?;
     load_cad_bytes_with_roots(&bytes, &ext, roots)
 }
 
@@ -127,6 +138,37 @@ pub fn load_cad_path_or_inline(input: &str) -> Result<LoadedCadInput> {
     load_cad_path_or_inline_with_roots(input, &[])
 }
 
+pub(crate) fn looks_like_cad_path(trimmed: &str) -> bool {
+    if trimmed.is_empty()
+        || trimmed.contains('\n')
+        || trimmed.contains('\r')
+        || trimmed.contains('#')
+        || trimmed.contains('|')
+        || trimmed.contains('=')
+        || trimmed.contains('(')
+        || trimmed.contains(';')
+    {
+        return false;
+    }
+    if let Some(ext) = Path::new(trimmed).extension().and_then(|e| e.to_str()) {
+        if matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "sculta" | "step" | "stp" | "glb" | "obj" | "stl"
+        ) {
+            return true;
+        }
+    }
+    trimmed.starts_with('/')
+        || trimmed.starts_with("./")
+        || trimmed.starts_with("../")
+        || trimmed.starts_with('\\')
+        || trimmed.starts_with(".\\")
+        || trimmed.starts_with("..\\")
+        || (trimmed.len() >= 2
+            && trimmed.as_bytes()[0].is_ascii_alphabetic()
+            && trimmed.as_bytes()[1] == b':')
+}
+
 /// Like [`load_cad_path_or_inline`], but file inputs and `load()` inside scripts must be under
 /// `roots` (empty = unrestricted).
 pub fn load_cad_path_or_inline_with_roots(
@@ -137,9 +179,15 @@ pub fn load_cad_path_or_inline_with_roots(
     if trimmed.is_empty() {
         return Err(CadError::InvalidGeometry("empty input".into()));
     }
-    if !trimmed.contains('\n') {
+    if !trimmed.contains('\n') && !trimmed.contains('\r') {
         let p = Path::new(trimmed);
-        if p.exists() && p.is_file() {
+        if looks_like_cad_path(trimmed) {
+            return load_cad_path_with_roots(p, roots);
+        }
+        if (roots.is_empty() || check_root(roots, p, "input path").is_ok())
+            && p.exists()
+            && p.is_file()
+        {
             return load_cad_path_with_roots(p, roots);
         }
     }

@@ -785,10 +785,18 @@ fn looks_like_file_path(input: &str) -> bool {
         || trimmed.starts_with("./")
         || trimmed.starts_with("../")
         || trimmed.starts_with("~/")
+        || trimmed.starts_with('\\')
+        || trimmed.starts_with(".\\")
+        || trimmed.starts_with("..\\")
+        || (trimmed.len() >= 2
+            && trimmed.as_bytes()[0].is_ascii_alphabetic()
+            && trimmed.as_bytes()[1] == b':')
     {
         return true;
     }
-    trimmed.contains('/') && !trimmed.contains('(') && !trimmed.contains('=')
+    (trimmed.contains('/') || trimmed.contains('\\'))
+        && !trimmed.contains('(')
+        && !trimmed.contains('=')
 }
 
 pub fn load_input_path(path_or_stdin: &str) -> Result<LoadedInput> {
@@ -842,11 +850,35 @@ pub fn load_input_path_with_roots(path_or_stdin: &str, roots: &[PathBuf]) -> Res
 
     match ext.as_str() {
         "sculta" => {
-            let src = std::fs::read_to_string(path)?;
+            let bytes = sculta_core::import::read_file_bounded_io(
+                path,
+                sculta_core::import::MAX_IMPORT_BYTES,
+                "sculta script",
+            )
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::InvalidData {
+                    PrintError::InvalidMesh(e.to_string())
+                } else {
+                    PrintError::Io(e)
+                }
+            })?;
+            let src = String::from_utf8(bytes)
+                .map_err(|e| PrintError::InvalidMesh(format!("non-UTF8 sculta script: {e}")))?;
             load_sculta_script_with_roots(&src, stem, roots)
         }
         "stl" | "obj" | "glb" => {
-            let bytes = std::fs::read(path)?;
+            let bytes = sculta_core::import::read_file_bounded_io(
+                path,
+                sculta_core::import::MAX_IMPORT_BYTES,
+                "mesh file",
+            )
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::InvalidData {
+                    PrintError::InvalidMesh(e.to_string())
+                } else {
+                    PrintError::Io(e)
+                }
+            })?;
             load_mesh_bytes(&bytes, &ext, stem)
         }
         _ => {
@@ -875,8 +907,11 @@ pub fn load_input_or_inline_with_roots(input: &str, roots: &[PathBuf]) -> Result
     if input.trim().is_empty() {
         return Err(PrintError::InvalidMesh("empty input".into()));
     }
+    if looks_like_file_path(input) {
+        return load_input_path_with_roots(input, roots);
+    }
     let path = Path::new(input);
-    if path.is_file() || looks_like_file_path(input) {
+    if (roots.is_empty() || check_root(roots, input, "input path").is_ok()) && path.is_file() {
         return load_input_path_with_roots(input, roots);
     }
     if input.contains('\n')

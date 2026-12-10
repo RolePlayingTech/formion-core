@@ -8,8 +8,34 @@ use smallvec::SmallVec;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_IMPORT_FACES: usize = 200_000;
+
+/// Read a file from disk up to `max_bytes`, preserving `std::io::Error` kinds.
+pub fn read_file_bounded_io(path: &Path, max_bytes: usize, what: &str) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{what} exceeds max size ({max_bytes} bytes)"),
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Read a file from disk up to `max_bytes`, failing closed without allocating unbounded memory.
+pub fn read_file_bounded(path: &Path, max_bytes: usize, what: &str) -> Result<Vec<u8>, String> {
+    read_file_bounded_io(path, max_bytes, what).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::InvalidData {
+            e.to_string()
+        } else {
+            format!("read {}: {e}", path.display())
+        }
+    })
+}
 
 fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
     let inv = crate::invariants::MeshInvariants::compute(mesh);
@@ -58,6 +84,12 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
         let mut parts = l.split_whitespace();
         let Some(tag) = parts.next() else { continue };
         if tag == "v" {
+            if raw_verts.len() >= MAX_IMPORT_FACES * 3 {
+                return Err(format!(
+                    "OBJ exceeds max vertex budget ({})",
+                    MAX_IMPORT_FACES * 3
+                ));
+            }
             let x: f64 = parts.next().ok_or("OBJ v missing x")?.parse().map_err(|e| format!("OBJ v x: {e}"))?;
             let y: f64 = parts.next().ok_or("OBJ v missing y")?.parse().map_err(|e| format!("OBJ v y: {e}"))?;
             let z: f64 = parts.next().ok_or("OBJ v missing z")?.parse().map_err(|e| format!("OBJ v z: {e}"))?;
@@ -507,7 +539,11 @@ fn read_glb_geometry(
 
     // Build node world transforms -> (mesh_idx, world_matrix) starting from active scene roots
     let mut mesh_instances = Vec::new();
-    let active_scene_idx = gltf.get("scene").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let active_scene_idx = gltf
+        .get("scene")
+        .and_then(|v| v.as_u64())
+        .and_then(|x| usize::try_from(x).ok())
+        .unwrap_or(0);
     let active_scene = gltf
         .get("scenes")
         .and_then(|v| v.as_array())
@@ -519,7 +555,7 @@ fn read_glb_geometry(
             .and_then(|v| v.as_array())
         {
             for rn in root_nodes.iter().rev() {
-                if let Some(ri) = rn.as_u64().map(|x| x as usize) {
+                if let Some(ri) = rn.as_u64().and_then(|x| usize::try_from(x).ok()) {
                     if ri < nodes.len() {
                         stack.push((ri, mat4_identity(), 0));
                     }
@@ -531,7 +567,7 @@ fn read_glb_geometry(
             for n in nodes {
                 if let Some(ch) = n.get("children").and_then(|v| v.as_array()) {
                     for c in ch {
-                        if let Some(ci) = c.as_u64().map(|x| x as usize) {
+                        if let Some(ci) = c.as_u64().and_then(|x| usize::try_from(x).ok()) {
                             if ci < has_parent.len() {
                                 has_parent[ci] = true;
                             }
@@ -566,7 +602,7 @@ fn read_glb_geometry(
                         "GLB exceeds max mesh instance budget ({MAX_GLB_MESH_INSTANCES})"
                     ));
                 }
-                let mesh_idx = mi as usize;
+                let mesh_idx = usize::try_from(mi).map_err(|_| "GLB mesh index overflow")?;
                 let name = nodes[ni].get("name").and_then(Value::as_str)
                     .or_else(|| meshes_arr.get(mesh_idx)?.get("name")?.as_str());
                 if let Some(ext) = nodes[ni]["extensions"].get("EXT_mesh_gpu_instancing") {
@@ -605,8 +641,8 @@ fn read_glb_geometry(
 
     let mut parts = Vec::new();
     let mut names = HashSet::new();
-    let mut face_count = 0;
-    let mut vertex_count = 0;
+    let mut face_count = 0usize;
+    let mut vertex_count = 0usize;
     for (mesh_idx, world_m, name) in mesh_instances {
         if separate_parts && name.is_some_and(is_helper_node) {
             continue;
@@ -623,8 +659,13 @@ fn read_glb_geometry(
             let Some(pos_acc_i) = prim.get("attributes").and_then(|a| a.get("POSITION")).and_then(|v| v.as_u64()) else {
                 continue;
             };
-            let pos_acc = accessors.get(pos_acc_i as usize).ok_or("GLB POSITION accessor OOB")?;
-            let pos_bv_i = pos_acc.get("bufferView").and_then(|v| v.as_u64()).ok_or("GLB POSITION missing bufferView")? as usize;
+            let pos_acc_idx = usize::try_from(pos_acc_i).map_err(|_| "GLB POSITION accessor OOB")?;
+            let pos_acc = accessors.get(pos_acc_idx).ok_or("GLB POSITION accessor OOB")?;
+            let pos_bv_i = pos_acc
+                .get("bufferView")
+                .and_then(|v| v.as_u64())
+                .and_then(|x| usize::try_from(x).ok())
+                .ok_or("GLB POSITION missing bufferView")?;
             let pos_bv = buffer_views.get(pos_bv_i).ok_or("GLB POSITION bufferView OOB")?;
             let pos_count = usize::try_from(pos_acc.get("count").and_then(|v| v.as_u64()).unwrap_or(0))
                 .map_err(|_| "GLB POSITION count overflow")?;
@@ -657,11 +698,11 @@ fn read_glb_geometry(
                 return Err(format!("GLB POSITION vertex count ({pos_count}) exceeds budget"));
             }
 
-            if separate_parts {
-                vertex_count += pos_count;
-                if vertex_count > MAX_IMPORT_FACES * 3 {
-                    return Err("GLB scene exceeds total position budget".into());
-                }
+            vertex_count = vertex_count
+                .checked_add(pos_count)
+                .ok_or("GLB scene exceeds total position budget")?;
+            if vertex_count > MAX_IMPORT_FACES * 3 {
+                return Err("GLB scene exceeds total position budget".into());
             }
 
             let mut world_pts: Vec<Vec3> = Vec::with_capacity(pos_count);
@@ -689,6 +730,9 @@ fn read_glb_geometry(
                 } else {
                     wp_raw
                 };
+                if !wp.is_finite() {
+                    return Err("GLB transform produced non-finite vertex".into());
+                }
                 prim_bb.include(wp);
                 world_pts.push(wp);
             }
@@ -703,11 +747,13 @@ fn read_glb_geometry(
             let local_colors: Option<Vec<[f32; 4]>> = if let Some(col_acc_i) =
                 prim.get("attributes").and_then(|a| a.get("COLOR_0")).and_then(|v| v.as_u64())
             {
-                let col_acc = accessors.get(col_acc_i as usize).ok_or("GLB COLOR_0 accessor OOB")?;
+                let col_acc_idx = usize::try_from(col_acc_i).map_err(|_| "GLB COLOR_0 accessor OOB")?;
+                let col_acc = accessors.get(col_acc_idx).ok_or("GLB COLOR_0 accessor OOB")?;
                 let col_bv_i = col_acc
                     .get("bufferView")
                     .and_then(|v| v.as_u64())
-                    .ok_or("GLB COLOR_0 missing bufferView")? as usize;
+                    .and_then(|x| usize::try_from(x).ok())
+                    .ok_or("GLB COLOR_0 missing bufferView")?;
                 let col_bv = buffer_views.get(col_bv_i).ok_or("GLB COLOR_0 bufferView OOB")?;
                 let col_count = usize::try_from(col_acc.get("count").and_then(|v| v.as_u64()).unwrap_or(0))
                     .map_err(|_| "GLB COLOR_0 count overflow")?;
@@ -771,7 +817,7 @@ fn read_glb_geometry(
             let mat_slot: Option<u16> = prim
                 .get("material")
                 .and_then(|v| v.as_u64())
-                .map(|mi| mi as usize)
+                .and_then(|mi| usize::try_from(mi).ok())
                 .and_then(|mi| {
                     if let Some(&slot) = mat_map.get(&mi) {
                         return Some(slot);
@@ -830,7 +876,7 @@ fn read_glb_geometry(
                     if out.materials.is_empty() {
                         out.materials.push(Material::default());
                     }
-                    let slot = out.materials.len() as u16;
+                    let slot = u16::try_from(out.materials.len()).ok()?;
                     out.materials.push(Material {
                         name,
                         color: col,
@@ -848,8 +894,13 @@ fn read_glb_geometry(
 
             // Read triangle local indices (0..pos_count) so both vertices and COLOR_0 align.
             let local_indices: Vec<usize> = if let Some(idx_acc_i) = prim.get("indices").and_then(|v| v.as_u64()) {
-                let idx_acc = accessors.get(idx_acc_i as usize).ok_or("GLB indices accessor OOB")?;
-                let idx_bv_i = idx_acc.get("bufferView").and_then(|v| v.as_u64()).ok_or("GLB indices missing bufferView")? as usize;
+                let idx_acc_idx = usize::try_from(idx_acc_i).map_err(|_| "GLB indices accessor OOB")?;
+                let idx_acc = accessors.get(idx_acc_idx).ok_or("GLB indices accessor OOB")?;
+                let idx_bv_i = idx_acc
+                    .get("bufferView")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|x| usize::try_from(x).ok())
+                    .ok_or("GLB indices missing bufferView")?;
                 let idx_bv = buffer_views.get(idx_bv_i).ok_or("GLB indices bufferView OOB")?;
                 let count = usize::try_from(idx_acc.get("count").and_then(|v| v.as_u64()).unwrap_or(0))
                     .map_err(|_| "GLB indices count overflow")?;
@@ -957,11 +1008,7 @@ fn drop_unused_default_slot(out: &mut PolyMesh) {
 }
 
 pub fn read_glb_parts_file(path: &Path, yup: Option<bool>) -> Result<Vec<(String, PolyMesh)>, String> {
-    use std::io::Read;
-    let file = std::fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let mut bytes = Vec::new();
-    file.take(MAX_IMPORT_BYTES as u64 + 1).read_to_end(&mut bytes)
-        .map_err(|e| format!("read {}: {e}", path.display()))?;
+    let bytes = read_file_bounded(path, MAX_IMPORT_BYTES, "GLB")?;
     read_glb_parts(&bytes, yup)
 }
 
@@ -1037,7 +1084,7 @@ pub fn import_mesh_with_opts(path: &Path, yup: Option<bool>) -> Result<PolyMesh,
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let bytes = read_file_bounded(path, MAX_IMPORT_BYTES, "import file")?;
     import_mesh_bytes_with_opts(&bytes, ext, yup)
 }
 

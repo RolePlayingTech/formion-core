@@ -32,9 +32,14 @@ impl Frame {
             return Err("camera width and height must each be in 1..=2048".into());
         }
         let eye = Vec3::from_array(camera.eye);
-        let direction = Vec3::from_array(camera.target) - eye;
-        let axes = OrthoCam::from_dir(direction, Vec3::from_array(camera.up).normalized());
-        if axes.right.len_sq() < 0.99 || !direction.len().is_finite() {
+        let target = Vec3::from_array(camera.target);
+        let up = Vec3::from_array(camera.up);
+        if !eye.is_finite() || !target.is_finite() || !up.is_finite() {
+            return Err("eye, target and up must define a finite camera frame".into());
+        }
+        let direction = target - eye;
+        let axes = OrthoCam::from_dir(direction, up.normalized());
+        if !axes.right.len_sq().is_finite() || axes.right.len_sq() < 0.99 || !direction.len().is_finite() {
             return Err("eye, target and up must define a finite camera frame".into());
         }
         let height = camera.height as f64;

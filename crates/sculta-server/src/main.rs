@@ -45,10 +45,23 @@ impl ReadLineError {
     }
 }
 
+#[cfg(test)]
 fn read_line_limited<R: BufRead>(reader: &mut R, buf: &mut String, max_bytes: usize) -> Result<usize, ReadLineError> {
+    read_line_limited_with_hook(reader, buf, max_bytes, |_| true)
+}
+
+fn read_line_limited_with_hook<R: BufRead, F: FnMut(&mut R) -> bool>(
+    reader: &mut R,
+    buf: &mut String,
+    max_bytes: usize,
+    mut before_fill: F,
+) -> Result<usize, ReadLineError> {
     buf.clear();
     let mut raw: Vec<u8> = Vec::new();
     loop {
+        if !before_fill(reader) {
+            return Err(ReadLineError::TimedOut);
+        }
         let avail = match reader.fill_buf() {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -399,6 +412,13 @@ fn handle_process(body: &[u8]) -> HttpResponse {
         let c = bb.center();
         mesh.translate(sculta_core::math::Vec3::new(-c.x, -c.y, -bb.min.z));
     }
+    if !mesh.verts.iter().all(|v| v.is_finite()) {
+        return HttpResponse::json(
+            422,
+            "Unprocessable Entity",
+            json!({ "ok": false, "error": "mesh transform produced non-finite vertex coordinates" }),
+        );
+    }
     let decimate_ratio = req.get("decimate").and_then(|v| v.as_f64());
     let target_faces = req.get("target_faces").and_then(|v| v.as_u64()).map(|n| n as usize);
     if decimate_ratio.is_some() || target_faces.is_some() {
@@ -470,7 +490,9 @@ fn handle_connection(mut stream: TcpStream, workers: usize) {
     });
 
     let mut req_line = String::new();
-    match read_line_limited(&mut reader, &mut req_line, MAX_HEADER_LINE_BYTES) {
+    match read_line_limited_with_hook(&mut reader, &mut req_line, MAX_HEADER_LINE_BYTES, |r| {
+        apply_remaining_deadline(r, deadline)
+    }) {
         Ok(0) => return,
         Ok(_) => {}
         Err(err) => {
@@ -490,12 +512,10 @@ fn handle_connection(mut stream: TcpStream, workers: usize) {
     let mut headers: HashMap<String, String> = HashMap::new();
     let mut header_lines = 0usize;
     loop {
-        if !apply_remaining_deadline(&mut reader, deadline) {
-            send_read_line_error(ReadLineError::TimedOut, true, &mut stream);
-            return;
-        }
         let mut line = String::new();
-        match read_line_limited(&mut reader, &mut line, MAX_HEADER_LINE_BYTES) {
+        match read_line_limited_with_hook(&mut reader, &mut line, MAX_HEADER_LINE_BYTES, |r| {
+            apply_remaining_deadline(r, deadline)
+        }) {
             Ok(0) => break,
             Ok(_) => {}
             Err(err) => {
@@ -513,7 +533,14 @@ fn handle_connection(mut stream: TcpStream, workers: usize) {
             return;
         }
         if let Some((k, v)) = trimmed.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim().to_string();
+            if key == "content-length" && headers.contains_key("content-length") {
+                HttpResponse::json(400, "Bad Request", json!({ "error": "duplicate Content-Length header" }))
+                    .write_to(&mut stream);
+                return;
+            }
+            headers.insert(key, val);
         }
         if headers.len() > 64 {
             HttpResponse::json(431, "Request Header Fields Too Large", json!({ "error": "too many headers" })).write_to(&mut stream);
@@ -521,11 +548,8 @@ fn handle_connection(mut stream: TcpStream, workers: usize) {
         }
     }
 
-    if headers
-        .get("transfer-encoding")
-        .is_some_and(|te| te.to_ascii_lowercase().contains("chunked"))
-    {
-        HttpResponse::json(501, "Not Implemented", json!({ "error": "chunked transfer-encoding not supported; send Content-Length" })).write_to(&mut stream);
+    if headers.contains_key("transfer-encoding") {
+        HttpResponse::json(501, "Not Implemented", json!({ "error": "transfer-encoding not supported; send Content-Length" })).write_to(&mut stream);
         return;
     }
 
@@ -552,22 +576,23 @@ fn handle_connection(mut stream: TcpStream, workers: usize) {
     {
         return;
     }
-    let mut body = vec![0u8; content_len];
+    let mut body: Vec<u8> = Vec::with_capacity(content_len.min(64 * 1024));
     if content_len > 0 {
-        let mut read_total = 0usize;
-        while read_total < content_len {
+        let mut chunk = [0u8; 16 * 1024];
+        while body.len() < content_len {
             if !apply_remaining_deadline(&mut reader, deadline) {
                 HttpResponse::json(408, "Request Timeout", json!({ "error": "request body read timeout" }))
                     .write_to(&mut stream);
                 return;
             }
-            match reader.read(&mut body[read_total..]) {
+            let want = (content_len - body.len()).min(chunk.len());
+            match reader.read(&mut chunk[..want]) {
                 Ok(0) => {
                     HttpResponse::json(400, "Bad Request", json!({ "error": "incomplete request body" }))
                         .write_to(&mut stream);
                     return;
                 }
-                Ok(n) => read_total += n,
+                Ok(n) => body.extend_from_slice(&chunk[..n]),
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e)
                     if e.kind() == std::io::ErrorKind::TimedOut
@@ -808,6 +833,39 @@ mod tests {
         let mut resp2 = String::new();
         c2.read_to_string(&mut resp2).unwrap();
         assert!(resp2.starts_with("HTTP/1.1 400 Bad Request\r\n"), "got: {resp2}");
+
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn handle_connection_rejects_duplicate_content_length_and_transfer_encoding() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let srv = thread::spawn(move || {
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                handle_connection(stream, 2);
+            }
+        });
+
+        let mut c1 = TcpStream::connect(addr).unwrap();
+        c1.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        c1.write_all(
+            b"POST /v1/eval HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nContent-Length: 4\r\n\r\n{}",
+        )
+        .unwrap();
+        let mut resp1 = String::new();
+        c1.read_to_string(&mut resp1).unwrap();
+        assert!(resp1.starts_with("HTTP/1.1 400 Bad Request\r\n"), "got: {resp1}");
+
+        let mut c2 = TcpStream::connect(addr).unwrap();
+        c2.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        c2.write_all(b"POST /v1/eval HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: gzip\r\n\r\n")
+            .unwrap();
+        let mut resp2 = String::new();
+        c2.read_to_string(&mut resp2).unwrap();
+        assert!(resp2.starts_with("HTTP/1.1 501 Not Implemented\r\n"), "got: {resp2}");
 
         srv.join().unwrap();
     }
