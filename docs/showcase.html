@@ -3,42 +3,46 @@
 <head>
 <meta charset="utf-8"/>
 <title>Formion Core — Pure-Rust 3D Modeling &amp; Procedural Animation Engine for AI Agents</title>
+<link rel="icon" type="image/svg+xml" href="../assets/brand/formion-mark.svg"/>
 <style>
-  :root { --bg:#0b1020; --panel:#131b30; --border:#24324d; --text:#f1f5f9; --muted:#94a3b8; --cyan:#38bdf8; --mint:#34d399; --gold:#fbbf24; }
+  :root { --bg:#080d1a; --panel:#10192d; --border:#24324d; --text:#f8fafc; --muted:#94a3b8; --cyan:#38bdf8; --mint:#34d399; --gold:#fbbf24; }
   * { box-sizing:border-box; }
-  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Inter",sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
-  header { max-width:1200px; margin:0 auto; padding:48px 24px 24px; }
-  h1 { font-size:44px; margin:0 0 10px; letter-spacing:-0.02em; }
-  h1 span { color:var(--cyan); }
-  .sub { font-size:18px; color:var(--muted); max-width:820px; }
+  body { margin:0; font-family:"Segoe UI","Inter",-apple-system,BlinkMacSystemFont,sans-serif; background:radial-gradient(1100px 520px at 14% 0%, rgba(14,165,233,0.14), transparent 60%), var(--bg); color:var(--text); line-height:1.5; }
+  header { max-width:1200px; margin:0 auto; padding:44px 24px 20px; }
+  .logo { max-width:460px; width:100%; height:auto; display:block; margin-bottom:18px; }
+  .sub { font-size:17px; color:var(--muted); max-width:860px; }
   .pills { display:flex; flex-wrap:wrap; gap:10px; margin-top:20px; }
-  .pill { background:var(--panel); border:1px solid var(--border); padding:8px 14px; border-radius:999px; font-size:13px; font-weight:600; color:var(--mint); }
+  .pill { background:var(--panel); border:1px solid var(--border); padding:7px 14px; border-radius:999px; font-family:"Consolas",monospace; font-size:12.5px; font-weight:700; color:var(--mint); }
+  .pill.cy { color:var(--cyan); }
+  .pill.au { color:var(--gold); }
   main { max-width:1200px; margin:0 auto; padding:16px 24px 64px; }
-  h2 { font-size:24px; margin:40px 0 16px; border-bottom:1px solid var(--border); padding-bottom:8px; }
+  h2 { font-size:22px; margin:38px 0 16px; border-bottom:1px solid var(--border); padding-bottom:8px; letter-spacing:0.3px; }
+  .banner { width:100%; border-radius:16px; border:1px solid var(--border); display:block; box-shadow:0 20px 50px rgba(0,0,0,0.45); }
   .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:20px; }
   .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; overflow:hidden; }
-  .card img { width:100%; display:block; background:#f8fafc; }
+  .card img { width:100%; display:block; background:#f5f7fb; }
   .card .meta { padding:14px 16px; }
   .card h3 { margin:0 0 6px; font-size:16px; color:var(--text); }
-  .card pre { margin:8px 0 0; padding:10px; background:#090e1a; border-radius:8px; font-size:11.5px; color:#cbd5e1; overflow-x:auto; }
-  .charts { display:grid; grid-template-columns:1fr; gap:24px; }
-  .charts img { width:100%; border-radius:14px; border:1px solid var(--border); }
+  .card pre { margin:8px 0 0; padding:10px; background:#070c17; border-radius:8px; font-size:11.5px; color:#cbd5e1; overflow-x:auto; }
 </style>
 </head>
 <body>
 <header>
-  <h1><span>FORMION CORE</span> — Watertight 3D &amp; Animation Built for AI</h1>
-  <div class="sub">Lightweight, deterministic, zero-GPU pure-Rust polyhedral modeling and procedural animation engine — native CLI, universal zero-dependency WASM library, minimal 4-tool MCP server, formal GBNF grammar, and software studio/diagnostic/storyboard renderer.</div>
+  <img class="logo" src="../assets/brand/formion-logo.svg" alt="Formion Core logo"/>
+  <div class="sub">Lightweight, deterministic, zero-GPU pure-Rust polyhedral modeling and procedural animation engine — native CLI, universal zero-dependency WASM library, minimal 4-tool MCP server, coupled kinematic drivers, formal GBNF grammar, and pure-Rust studio/diagnostic/storyboard renderer.</div>
   <div class="pills">
     <div class="pill">Zero GPU · Pure Rust</div>
-    <div class="pill">11 ms Cold-Start GLB</div>
-    <div class="pill">Declarative Spatial Asserts</div>
-    <div class="pill">glTF 2.0 Animations + Storyboards</div>
+    <div class="pill au">8.1 ms Cold-Start GLB</div>
+    <div class="pill cy">0 npm Runtime Deps</div>
+    <div class="pill">222/222 E2E · 172/172 CSG</div>
+    <div class="pill cy">glTF 2.0 Animations + anim_couple</div>
     <div class="pill">4-Tool MCP (Native = WASM)</div>
-    <div class="pill">GLB · STEP · 3MF · STL · OBJ · SVG · PNG</div>
   </div>
 </header>
 <main>
+  <h2>Procedural Animation Storyboards &amp; Zero-GPU Diagnostic Views</h2>
+  <img class="banner" src="../assets/readme_animation_cutaway.png" alt="Formion Core zero-GPU animation storyboards and diagnostic inspection"/>
+
   <h2>Pure-Rust Headless Studio Renders (Zero GPU)</h2>
   <div class="grid">
     <div class="card"><img src="../assets/launch/01_steel_flange.png" alt="Steel Flange"/><div class="meta"><h3>5-Hole Brushed Steel Flange</h3><pre>flange = box(4,2,0.4) | cut(cyl(0.5,1))
@@ -54,10 +58,9 @@
     <div class="card"><img src="../assets/launch/06_beveled_enclosure.png" alt="Beveled Enclosure"/><div class="meta"><h3>Anodized Teal Beveled Enclosure</h3><pre>enc = box(2.4,1.6,1.0,z0=0) | bevel(vertical,0.15,3)
   | shell(0.15, open_top=true)</pre></div></div>
   </div>
+
   <h2>Measured Performance &amp; Engineering Budgets</h2>
-  <div class="charts">
-    <img src="../assets/launch/chart_formion_benchmarks.png" alt="Formion Core Benchmarks"/>
-  </div>
+  <img class="banner" src="../assets/launch/chart_formion_benchmarks.png" alt="Formion Core Benchmarks"/>
 </main>
 </body>
 </html>

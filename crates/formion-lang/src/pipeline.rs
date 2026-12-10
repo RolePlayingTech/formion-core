@@ -605,6 +605,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "swing_clear" => 7,
         "slide_clear" => 6,
         "anim" => 2,
+        "anim_couple" => 4,
         "anim_clear" => 4,
         "group" => 2,
         "inst" | "instance" => 4,
@@ -728,7 +729,7 @@ const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "intersects", "grounded", "connected", "section", "section_loops", "section_area", "volume", "swing_clear", "slide_clear",
-    "anim", "anim_clear",
+    "anim", "anim_couple", "anim_clear",
     "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand",
 ];
@@ -826,6 +827,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "swing_clear" => &["part", "a", "obstacle", "b", "origin", "pivot", "axis", "deg", "angle", "steps", "tol"],
         "slide_clear" => &["part", "a", "obstacle", "b", "dir", "direction", "axis", "dist", "distance", "steps", "tol"],
         "anim" => &["clip", "name", "target", "part", "move", "translate", "translation", "rot", "rotate", "rotation", "scale", "interp"],
+        "anim_couple" => &["clip", "name", "follower", "target", "driver", "source", "ratio", "from", "to", "mode", "from_axis", "axis", "offset"],
         "anim_clear" => &["clip", "name", "a", "part", "b", "obstacle", "steps"],
         "checkpoint" | "rollback" | "del" | "remove" => &["name", "tag"],
         "group" => &["path", "name", "parts", "children"],
@@ -2640,6 +2642,125 @@ impl<'a> Parser<'a> {
                 self.scene.push_note(format!(
                     "anim(\"{clip_name}\", {target_name}): {added_count} track(s), dur={dur:.2}s, interp={}",
                     interp.as_str()
+                ));
+                return finite_result(dur, &ctx);
+            }
+            "anim_couple" => {
+                check_positional_alias_slots(
+                    pos.len(),
+                    &[
+                        &["clip", "name"],
+                        &["follower", "target"],
+                        &["driver", "source"],
+                        &["ratio"],
+                    ],
+                    &kw,
+                    &ctx,
+                )?;
+                let clip_name = pos
+                    .first()
+                    .or_else(|| kw.get("clip"))
+                    .or_else(|| kw.get("name"))
+                    .ok_or_else(|| {
+                        format!("{ctx}: missing clip name (e.g. anim_couple(\"drive\", gear_b, gear_a, ratio=-0.5))")
+                    })?
+                    .as_str(&ctx)?
+                    .to_string();
+                let resolve_target_arg = |pos_idx: usize, keys: &[&str], label: &str| -> Result<String, String> {
+                    if let Some(v) = pos.get(pos_idx) {
+                        match v {
+                            Val::Str(s) => Ok(s.clone()),
+                            Val::Mesh(_) => arg_names
+                                .pos
+                                .get(pos_idx)
+                                .and_then(|o| o.clone())
+                                .ok_or_else(|| format!("{ctx}: {label} must be a named part identifier or part/group string")),
+                            _ => Err(format!("{ctx}: {label} must be a named part identifier or part/group string")),
+                        }
+                    } else {
+                        for &k in keys {
+                            if let Some(v) = kw.get(k) {
+                                return match v {
+                                    Val::Str(s) => Ok(s.clone()),
+                                    Val::Mesh(_) => arg_names
+                                        .kw
+                                        .get(k)
+                                        .cloned()
+                                        .ok_or_else(|| format!("{ctx}: {label} must be a named part identifier or part/group string")),
+                                    _ => Err(format!("{ctx}: {label} must be a named part identifier or part/group string")),
+                                };
+                            }
+                        }
+                        Err(format!("{ctx}: missing {label} part or group name"))
+                    }
+                };
+                let follower_name = resolve_target_arg(1, &["follower", "target"], "follower")?;
+                let driver_name = resolve_target_arg(2, &["driver", "source"], "driver")?;
+                let ratio = get_num(3, "ratio", Some(1.0))?;
+                let from_ch = match kw.get("from") {
+                    Some(v) => formion_core::AnimChannel::parse(v.as_str(&ctx)?)
+                        .map_err(|e| format!("{ctx}: from: {e}"))?,
+                    None => formion_core::AnimChannel::Rotation,
+                };
+                if kw.contains_key("to") && kw.contains_key("mode") {
+                    return Err(format!("{ctx}: conflicting keyword aliases 'to' and 'mode'"));
+                }
+                let to_ch = match kw.get("to").or_else(|| kw.get("mode")) {
+                    Some(v) => formion_core::AnimChannel::parse(v.as_str(&ctx)?)
+                        .map_err(|e| format!("{ctx}: to: {e}"))?,
+                    None => from_ch,
+                };
+                let parse_opt_axis = |key: &str| -> Result<Option<usize>, String> {
+                    match kw.get(key) {
+                        None => Ok(None),
+                        Some(v) => {
+                            let s = match v {
+                                Val::Str(s) => s.as_str(),
+                                _ => {
+                                    return Err(format!(
+                                        "{ctx}: {key} must be x, y, or z (quote the axis if a variable or part has that name)"
+                                    ))
+                                }
+                            };
+                            match s.trim().to_ascii_lowercase().as_str() {
+                                "x" => Ok(Some(0)),
+                                "y" => Ok(Some(1)),
+                                "z" => Ok(Some(2)),
+                                other => Err(format!("{ctx}: invalid {key} '{other}' (expected x, y, or z)")),
+                            }
+                        }
+                    }
+                };
+                let driver_axis = parse_opt_axis("from_axis")?;
+                let follower_axis = parse_opt_axis("axis")?;
+                let offset = match kw.get("offset") {
+                    None => formion_core::AnimCoupleOffset::Vec3([0.0, 0.0, 0.0]),
+                    Some(v) => {
+                        if let Ok(s) = v.as_num(&ctx) {
+                            formion_core::AnimCoupleOffset::Scalar(s)
+                        } else {
+                            formion_core::AnimCoupleOffset::Vec3(v.as_vec3(&ctx)?.to_array())
+                        }
+                    }
+                };
+                let dur = self
+                    .scene
+                    .couple_anim_track(
+                        &clip_name,
+                        &follower_name,
+                        &driver_name,
+                        ratio,
+                        from_ch,
+                        to_ch,
+                        driver_axis,
+                        follower_axis,
+                        offset,
+                    )
+                    .map_err(|e| self.map_scene_err(&ctx, e))?;
+                self.scene.push_note(format!(
+                    "anim_couple(\"{clip_name}\", {follower_name} <- {driver_name}, ratio={ratio:.4}, {}->{}): dur={dur:.2}s",
+                    from_ch.gltf_path(),
+                    to_ch.gltf_path()
                 ));
                 return finite_result(dur, &ctx);
             }

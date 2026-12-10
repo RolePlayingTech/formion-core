@@ -54,7 +54,7 @@ Zero runtime dependencies and zero top-level `node:*` imports.
 - `LoadFormionOptions`: `{ fresh?: boolean }` (`fresh: true` creates a new `WebAssembly.Instance` instead of reusing the cached engine).
 - `SessionEvalOptions`: `{ dialect?: FormionDialect; strict?: boolean; unit?: FormionUnit | string }` (`strict` defaults to `true`, `dialect` defaults to `"pipe"`).
 - `EvalOptions extends SessionEvalOptions`: adds `{ wasm?: WasmSource }`.
-- `ExportOptions extends EvalOptions`: adds `{ part?: string; scene?: boolean; size?: number; view?: FormionRenderView | string }`.
+- `ExportOptions extends EvalOptions`: adds `{ part?: string; scene?: boolean; size?: number; view?: FormionRenderView | string; time?: number; clip?: string }`.
 - `EngineSpecOptions`: `{ dialect?: FormionDialect; gbnf?: boolean }`; `SpecOptions extends EngineSpecOptions` adds `{ wasm?: WasmSource }`.
 - `TopicOptions`: `{ wasm?: WasmSource }`.
 - `FormionObservation`: `{ ok: boolean; elapsed_ms: number; parts: Record<string, FormionInvariants>; diff: string; warnings: string[]; text: string }`.

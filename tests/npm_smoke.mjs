@@ -84,6 +84,30 @@ section(flange, 0.0)
   const svg = await drawSvg(flangeCode, { strict: true });
   assert.ok(svg.includes("<svg") && svg.includes("FORMION"), "valid SVG blueprint");
 
+  // JS/WASM coupled kinematics, easing, time/clip export & diagnostic cutaway storyboard
+  const coupledCode = `
+units("mm")
+a = box(10, 10, 10, z0=0) | pivot((0, 0, 5))
+b = box(10, 10, 10, z0=0) | move(24, 0, 0) | pivot((24, 0, 5))
+anim("drive", a, rot=[(0, (0, 0, 0)), (1.0, (0, 0, 180))], interp="ease_out")
+anim_couple("drive", b, a, ratio=-0.5)
+`;
+  const coupledGlb = await exportMesh(coupledCode, "glb", { strict: true, scene: true });
+  const coupledGltf = JSON.parse(Buffer.from(coupledGlb).toString("utf8", 20, 20 + Buffer.from(coupledGlb).readUInt32LE(12)));
+  assert.equal(coupledGltf.animations?.length, 1, "coupled animation clip in GLB");
+  assert.equal(coupledGltf.animations[0].channels.length, 2, "driver + follower channels in GLB");
+  const posedGlb = await exportMesh(coupledCode, "glb", { strict: true, scene: true, time: 0.5, clip: " drive " });
+  const posedGltf = JSON.parse(Buffer.from(posedGlb).toString("utf8", 20, 20 + Buffer.from(posedGlb).readUInt32LE(12)));
+  assert.equal(posedGltf.animations, undefined, "static time-posed GLB strips animations");
+  const animClipPng = await renderPng(coupledCode, 128, { strict: true, scene: true, view: "anim", clip: "drive" });
+  assert.equal(animClipPng[0], 0x89);
+  const animSecPng = await renderPng(coupledCode, 128, { strict: true, scene: true, view: "anim:drive:section" });
+  assert.equal(animSecPng[0], 0x89);
+  await assert.rejects(() => renderPng(coupledCode, 128, { strict: true, scene: true, view: "anim", time: 0.5 }));
+  await assert.rejects(() => exportMesh(coupledCode, "glb", { strict: true, scene: true, clip: "drive" }));
+  await assert.rejects(() => exportMesh(coupledCode, "glb", { strict: true, scene: true, clip: "   " }));
+  await assert.rejects(() => renderPng(coupledCode, 128, { strict: true, scene: true, view: "anim", clip: "drive:section" }));
+
   // Stateful session + tx checkpoint/rollback
   const engine = await loadFormion();
   const s = engine.createSession();

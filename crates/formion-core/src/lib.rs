@@ -41,7 +41,7 @@ pub mod uv;
 pub mod uv_policy;
 
 pub use analytic::{AnalyticSurface, SurfaceRef, MIN_ANALYTIC_CURVED_SEGS};
-pub use anim::{AnimChannel, AnimClearanceReport, AnimClip, AnimInterp, AnimKeyframe, AnimTrack};
+pub use anim::{AnimChannel, AnimClearanceReport, AnimClip, AnimCoupleOffset, AnimInterp, AnimKeyframe, AnimTrack};
 pub use export_opts::{ExportSettings, GlbOptions};
 pub use features::{CylindricalFeature, MeshFeatures, PlanarRegion, WallThicknessReport};
 pub use invariants::{LintFinding, LintOptions, LintProfile, LintReport, LintSeverity, MeshInvariants};

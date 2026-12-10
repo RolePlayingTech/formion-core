@@ -134,9 +134,9 @@ Measured directly on this host (`rustc 1.100.1`, `node v22.14.0`, `python 3.12.3
 
 | Workload / Artifact | Pre-Iter-1 Baseline | Current (Post-Hardening) | Notes |
 | --- | ---: | ---: | --- |
-| `wasm/formion.wasm` | 1,655,101 B (1,616.3 KiB) | 1,828,916 B (1,786.1 KiB) | Without `wasm-opt`; npm tarball = **804.6 kB** (37 files, 0 deps) |
-| `target/release/formion.exe` | 3,490,304 B | 3,904,000 B | Windows x86_64 GNU + `rust-lld` |
-| `target/release/formion-mcp.exe` | 3,497,984 B | 3,874,304 B | Windows x86_64 GNU + `rust-lld` |
+| `wasm/formion.wasm` | 1,655,101 B (1,616.3 KiB) | 1,845,781 B (1,802.5 KiB) | Without `wasm-opt`; npm tarball = **814.5 kB** (38 files, 0 deps) |
+| `target/release/formion.exe` | 3,490,304 B | 3,952,128 B | Windows x86_64 GNU + `rust-lld` |
+| `target/release/formion-mcp.exe` | 3,497,984 B | 3,921,920 B | Windows x86_64 GNU + `rust-lld` |
 | MCP `tools/list` (`cl100k_base`) | 1,025 tokens (3,215 chars) | 1,085 tokens (3,400 chars) | 4 tools only (+60 tokens total); exact Native = WASM JSON parity (`SPEC_PIPE` = 667 tokens) |
 | `doctor --json` self-check | — | 2.5 ms (native) / 34.4 ms (WASM) | Core checks only (before Blender probe): CSG + `assert` + `anim` + `anim_clear` + glTF 2.0 + 4 PNG views |
 | End-to-end CSG flange + `assert` + `.glb` | — | 8.1 ms median (min 7.4 ms) | Cold native process (`bench/verify_formion.py`, 5 runs) |

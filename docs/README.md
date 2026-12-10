@@ -49,6 +49,7 @@ flowchart LR
 | Look up MCP tool schemas, JS/TS/Edge API, and HTTP endpoints | [Reference: MCP, JS/TS, and HTTP APIs](reference/apis.md) |
 | Understand why Formion Core uses polyhedral invariants and strict budgets | [Explanation: Why Formion exists](explanation/why-formion.md) |
 | Understand the 8-crate workspace and transactional kernel | [Explanation: Architecture](explanation/architecture.md) |
+| Use the official Formion Core logo, dark/light lockups, and brand colors | [Brand identity & asset guidelines (`docs/brand.md`)](brand.md) |
 
 ## Agent entry points
 

@@ -31,6 +31,10 @@ pub enum AnimInterp {
     Step,
     /// C1 smoothstep ease-in-out between consecutive keyframes.
     Smooth,
+    /// Cubic ease-in (`u^3`): slow start, accelerating to target.
+    EaseIn,
+    /// Cubic ease-out (`1 - (1 - u)^3`): crisp launch, smooth deceleration into target.
+    EaseOut,
 }
 
 impl AnimInterp {
@@ -38,9 +42,11 @@ impl AnimInterp {
         match s.trim().to_ascii_lowercase().as_str() {
             "linear" | "lin" => Ok(Self::Linear),
             "step" | "hold" | "constant" => Ok(Self::Step),
-            "smooth" | "ease" | "cubic" | "hermite" => Ok(Self::Smooth),
+            "smooth" | "ease" | "ease_in_out" | "ease-in-out" | "cubic" | "hermite" => Ok(Self::Smooth),
+            "ease_in" | "ease-in" | "easein" | "in" => Ok(Self::EaseIn),
+            "ease_out" | "ease-out" | "easeout" | "out" => Ok(Self::EaseOut),
             other => Err(format!(
-                "unknown interpolation '{other}' (expected \"linear\", \"step\", or \"smooth\")"
+                "unknown interpolation '{other}' (expected \"linear\", \"step\", \"smooth\", \"ease_in\", or \"ease_out\")"
             )),
         }
     }
@@ -50,8 +56,48 @@ impl AnimInterp {
             Self::Linear => "linear",
             Self::Step => "step",
             Self::Smooth => "smooth",
+            Self::EaseIn => "ease_in",
+            Self::EaseOut => "ease_out",
         }
     }
+
+    #[inline]
+    pub fn uses_substeps(self) -> bool {
+        matches!(self, Self::Smooth | Self::EaseIn | Self::EaseOut)
+    }
+
+    #[inline]
+    pub fn peak_derivative(self) -> f64 {
+        match self {
+            Self::Linear | Self::Step => 1.0,
+            Self::Smooth => 1.5,
+            Self::EaseIn | Self::EaseOut => 3.0,
+        }
+    }
+
+    #[inline]
+    pub fn ease(self, u: f64) -> f64 {
+        let u = u.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => u,
+            Self::Step => if u < 1.0 { 0.0 } else { 1.0 },
+            Self::Smooth => smoothstep(u),
+            Self::EaseIn => u * u * u,
+            Self::EaseOut => {
+                let r = 1.0 - u;
+                1.0 - r * r * r
+            }
+        }
+    }
+}
+
+/// Offset applied to a mechanically coupled follower track (`anim_couple`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AnimCoupleOffset {
+    /// Applied to the resolved driven axis (or dominant driver axis in vector mode).
+    Scalar(f64),
+    /// Explicit `(dx, dy, dz)` component-wise additive offset.
+    Vec3([f64; 3]),
 }
 
 /// Animated transform channel targeting a named scene part or group node.
@@ -66,6 +112,17 @@ pub enum AnimChannel {
 }
 
 impl AnimChannel {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "move" | "translate" | "translation" | "pos" => Ok(Self::Translation),
+            "rot" | "rotate" | "rotation" => Ok(Self::Rotation),
+            "scale" | "scl" => Ok(Self::Scale),
+            other => Err(format!(
+                "unknown animation channel '{other}' (expected \"move\", \"rot\", or \"scale\")"
+            )),
+        }
+    }
+
     pub fn gltf_path(self) -> &'static str {
         match self {
             Self::Translation => "translation",
@@ -262,7 +319,7 @@ impl AnimTrack {
         for seg in self.keyframes.windows(2) {
             let sub = match self.channel {
                 AnimChannel::Translation | AnimChannel::Scale => {
-                    if self.interp == AnimInterp::Smooth { SMOOTH_SUBSTEPS } else { 1 }
+                    if self.interp.uses_substeps() { SMOOTH_SUBSTEPS } else { 1 }
                 }
                 AnimChannel::Rotation => {
                     let (k0, k1) = (seg[0], seg[1]);
@@ -270,8 +327,10 @@ impl AnimTrack {
                         .abs()
                         .max((k1.value[1] - k0.value[1]).abs())
                         .max((k1.value[2] - k0.value[2]).abs());
-                    let rot_steps = (max_delta / MAX_ROT_STEP_DEG).ceil().clamp(1.0, 64.0) as usize;
-                    if self.interp == AnimInterp::Smooth {
+                    let rot_steps = ((max_delta * self.interp.peak_derivative()) / MAX_ROT_STEP_DEG)
+                        .ceil()
+                        .clamp(1.0, 128.0) as usize;
+                    if self.interp.uses_substeps() {
                         rot_steps.max(SMOOTH_SUBSTEPS)
                     } else {
                         rot_steps
@@ -289,9 +348,9 @@ impl AnimTrack {
 
     /// Bake into strictly monotonic timestamps + values suitable for both CPU evaluation and glTF 2.0.
     /// - `Step` emits raw keyframes with `is_step = true` (glTF `"STEP"`).
-    /// - `Smooth` subdivides each segment with 8 smoothstep substeps (glTF `"LINEAR"`).
-    /// - `Rotation` additionally subdivides segments exceeding 45 deg per axis so multi-turn spins
-    ///   (e.g. `0..360 deg`) animate cleanly under shortest-path quaternion SLERP.
+    /// - Eased curves (`Smooth`, `EaseIn`, `EaseOut`) subdivide each segment with 8+ substeps (glTF `"LINEAR"`).
+    /// - `Rotation` additionally subdivides segments scaled by peak angular velocity (`<= 45 deg/substep`)
+    ///   so multi-turn spins (e.g. `0..360 deg`) animate cleanly under shortest-path quaternion SLERP.
     pub fn bake(&self) -> BakedTrack {
         let n = self.keyframes.len();
         if self.interp == AnimInterp::Step || n <= 1 {
@@ -329,18 +388,14 @@ impl AnimTrack {
                 vals.push(self.keyframes[0].value);
                 for seg in self.keyframes.windows(2) {
                     let (k0, k1) = (seg[0], seg[1]);
-                    let substeps = if self.interp == AnimInterp::Smooth {
+                    let substeps = if self.interp.uses_substeps() {
                         SMOOTH_SUBSTEPS
                     } else {
                         1
                     };
                     for s in 1..=substeps {
                         let u = (s as f64) / (substeps as f64);
-                        let w = if self.interp == AnimInterp::Smooth {
-                            smoothstep(u)
-                        } else {
-                            u
-                        };
+                        let w = self.interp.ease(u);
                         times.push(k0.time + (k1.time - k0.time) * u);
                         vals.push(lerp3(k0.value, k1.value, w));
                     }
@@ -361,19 +416,17 @@ impl AnimTrack {
                         .abs()
                         .max((k1.value[1] - k0.value[1]).abs())
                         .max((k1.value[2] - k0.value[2]).abs());
-                    let rot_steps = (max_delta / MAX_ROT_STEP_DEG).ceil().clamp(1.0, 64.0) as usize;
-                    let substeps = if self.interp == AnimInterp::Smooth {
+                    let rot_steps = ((max_delta * self.interp.peak_derivative()) / MAX_ROT_STEP_DEG)
+                        .ceil()
+                        .clamp(1.0, 128.0) as usize;
+                    let substeps = if self.interp.uses_substeps() {
                         rot_steps.max(SMOOTH_SUBSTEPS)
                     } else {
                         rot_steps
                     };
                     for s in 1..=substeps {
                         let u = (s as f64) / (substeps as f64);
-                        let w = if self.interp == AnimInterp::Smooth {
-                            smoothstep(u)
-                        } else {
-                            u
-                        };
+                        let w = self.interp.ease(u);
                         let euler = lerp3(k0.value, k1.value, w);
                         let mut q = euler_xyz_deg_to_quat(euler);
                         if let Some(&prev) = qs.last() {

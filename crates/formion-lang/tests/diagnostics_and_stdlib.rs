@@ -180,3 +180,103 @@ fn fuzz_100_random_animated_clips_gltf_and_clearance_determinism() {
         }
     }
 }
+
+#[test]
+fn cubic_easing_anim_couple_and_diagnostic_storyboards() {
+    // 1. Verify exact EaseIn (u^3 -> 0.125 at midpoint) and EaseOut (1-(1-u)^3 -> 0.875 at midpoint)
+    let mut ease_scene = Scene::new();
+    let ease_code = r#"
+units("mm")
+a = box(10, 10, 10, z0=0)
+b = box(10, 10, 10, z0=0) | move(30, 0, 0)
+anim("ease_test", a, move=[(0, (0, 0, 0)), (1.0, (0, 0, 100))], interp="ease_in")
+anim("ease_test", b, move=[(0, (0, 0, 0)), (1.0, (0, 0, 100))], interp="ease_out")
+"#;
+    eval_script(&mut ease_scene, Dialect::Pipe, ease_code).expect("ease eval");
+    let mid = ease_scene.scene_at(Some("ease_test"), 0.5).expect("pose mid");
+    let az = mid.get_part("a").unwrap().aabb().min.z;
+    let bz = mid.get_part("b").unwrap().aabb().min.z;
+    assert!((az - 12.5).abs() < 1e-6, "ease_in midpoint should be 12.5mm, got {az}");
+    assert!((bz - 87.5).abs() < 1e-6, "ease_out midpoint should be 87.5mm, got {bz}");
+
+    // 2. Coupled gear train (same-channel ratio=-0.5) + rack-and-pinion (cross-channel rot->move)
+    let mut mech = Scene::new();
+    let mech_code = r#"
+units("mm")
+housing = box(80, 44, 24, z0=0) | shell(2.5, open_top=false) | mat("teal", color=(0.18, 0.58, 0.64))
+pinion = gear(12, module=1.5, h=8) | move(-15, 0, 6) | pivot((-15, 0, 6)) | mat("gold", color=(0.90, 0.72, 0.25))
+driven = gear(24, module=1.5, h=8) | move(12, 0, 6) | pivot((12, 0, 6)) | mat("steel", color=(0.58, 0.68, 0.78))
+slider = box(16, 6, 6, z0=15) | move(-20, -10, 0) | mat("amber", color=(0.92, 0.55, 0.16))
+anim("drive", pinion, rot=[(0, (0, 0, 0)), (2.0, (0, 0, 360))], interp="ease_out")
+anim_couple("drive", driven, pinion, ratio=-0.5)
+anim_couple("drive", slider, pinion, ratio=0.05, from="rot", to="move", from_axis=z, axis=x)
+"#;
+    let obs = eval_script(&mut mech, Dialect::Pipe, mech_code).expect("coupled mechanism eval");
+    assert!(obs.ok);
+    // Verify coupled GLB exports 3 channels in 1 clip
+    let glb = mech.export_scene_bytes("glb").expect("coupled glb");
+    let jlen = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
+    let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + jlen]).unwrap();
+    assert_eq!(doc["animations"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["animations"][0]["channels"].as_array().unwrap().len(), 3);
+
+    // Verify slider moved by 360 * 0.05 = 18 mm along +X at t=2.0s
+    let rest_x = mech.get_part("slider").unwrap().aabb().min.x;
+    let end_scene = mech.scene_at(Some("drive"), 2.0).expect("end pose");
+    let end_x = end_scene.get_part("slider").unwrap().aabb().min.x;
+    assert!(((end_x - rest_x) - 18.0).abs() < 1e-5, "expected +18mm rack slide, got {}", end_x - rest_x);
+
+    // 3. Diagnostic storyboards: wire, section, section:x, and single-frame posed section:y@1.0
+    let iso_sb = mech.render_preview_scene_view_bytes(256, "anim:drive").expect("iso storyboard");
+    let wire_sb = mech.render_preview_scene_view_bytes(256, "anim:drive:wire").expect("wire storyboard");
+    let sec_sb = mech.render_preview_scene_view_bytes(256, "anim:drive:section").expect("section storyboard");
+    let sec_x_sb = mech.render_preview_scene_view_bytes(256, "anim:drive:section:x").expect("section:x storyboard");
+    let sec_y_at = mech.render_preview_scene_view_bytes(256, "anim:drive:section:y@1.0").expect("section:y@1.0");
+    for (lbl, png) in [
+        ("iso", &iso_sb),
+        ("wire", &wire_sb),
+        ("section", &sec_sb),
+        ("section:x", &sec_x_sb),
+        ("section:y@1.0", &sec_y_at),
+    ] {
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "{lbl} must be valid PNG");
+    }
+    assert_ne!(iso_sb, wire_sb, "wire storyboard must differ from solid storyboard");
+    assert_ne!(iso_sb, sec_sb, "section cutaway storyboard must differ from solid storyboard");
+
+    // 4. Error handling & edge cases: self-coupling (including normalized group paths), missing driver,
+    // trailing empty colons, rot->scale identity base, scalar offset following resolved axis, and
+    // zero-span default Z axis + high-turn cubic easing substeps.
+    assert!(eval_script(&mut mech, Dialect::Pipe, "anim_couple(\"drive\", pinion, pinion, ratio=2.0)").is_err());
+    assert!(eval_script(&mut mech, Dialect::Pipe, "anim_couple(\"drive\", driven, housing, ratio=1.0)").is_err());
+    assert!(mech.render_preview_scene_view_bytes(128, "anim::").is_err());
+    assert!(mech.render_preview_scene_view_bytes(128, "anim:drive:").is_err());
+
+    let mut edge_s = Scene::new();
+    let edge_code = r#"
+units("mm")
+a = box(10, 10, 10, z0=0) | group("robot/arm")
+b = box(10, 10, 10, z0=0) | move(30, 0, 0)
+c = box(10, 10, 10, z0=0) | move(60, 0, 0)
+anim("k", a, rot=[(0, (0, 0, 0)), (1.0, (0, 0, 100))], interp="ease_in")
+anim("k", "robot/arm", rot=[(0, (0, 0, 0)), (1.0, (0, 0, 90))])
+# rot -> scale with default offset=(0,0,0) keeps identity 1.0 base on all axes
+anim_couple("k", b, a, ratio=0.01, from="rot", to="scale", axis=z)
+# rot -> move with omitted axis resolves to X and scalar offset applies to X (not Z!)
+anim_couple("k", c, a, ratio=0.1, from="rot", to="move", offset=5)
+"#;
+    eval_script(&mut edge_s, Dialect::Pipe, edge_code).expect("edge_code eval");
+    // Normalized group self-coupling rejected cleanly
+    assert!(eval_script(&mut edge_s, Dialect::Pipe, "anim_couple(\"k\", \"robot / arm\", \"robot/arm\", ratio=2.0)").is_err());
+    // Verify b scales Z from 10mm (1.0x) at t=0 to 20mm (2.0x) at t=1 while X/Y stay 10mm
+    let b0 = edge_s.scene_at(Some("k"), 0.0).unwrap().get_part("b").unwrap().aabb().size();
+    let b1 = edge_s.scene_at(Some("k"), 1.0).unwrap().get_part("b").unwrap().aabb().size();
+    assert!((b0.x - 10.0).abs() < 1e-5 && (b0.y - 10.0).abs() < 1e-5 && (b0.z - 10.0).abs() < 1e-5, "b0={b0:?}");
+    assert!((b1.x - 10.0).abs() < 1e-5 && (b1.y - 10.0).abs() < 1e-5 && (b1.z - 20.0).abs() < 1e-5, "b1={b1:?}");
+    // Verify c translated +5 on X at t=0 and +15 on X at t=1 with ZERO drift on Z!
+    let c_rest = edge_s.get_part("c").unwrap().aabb().min;
+    let c0 = edge_s.scene_at(Some("k"), 0.0).unwrap().get_part("c").unwrap().aabb().min;
+    let c1 = edge_s.scene_at(Some("k"), 1.0).unwrap().get_part("c").unwrap().aabb().min;
+    assert!(((c0.x - c_rest.x) - 5.0).abs() < 1e-5 && (c0.z - c_rest.z).abs() < 1e-5, "c0={c0:?}");
+    assert!(((c1.x - c_rest.x) - 15.0).abs() < 1e-5 && (c1.z - c_rest.z).abs() < 1e-5, "c1={c1:?}");
+}

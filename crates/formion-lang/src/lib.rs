@@ -168,7 +168,7 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) assert(assert,grounded,connected,swing_clear,slide_clear) anim(anim,anim_clear) stdlib(macros)"#;
+Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) assert(assert,grounded,connected,swing_clear,slide_clear) anim(anim,anim_couple,anim_clear) stdlib(macros)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -196,7 +196,8 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "volume" => Some("volume(part)"),
         "swing_clear" => Some("swing_clear(part, obstacle, origin=(0,0,0), axis=z, deg=90, steps=16, tol=0.0)"),
         "slide_clear" => Some("slide_clear(part, obstacle, dir=x, dist=10, steps=16, tol=0.0)"),
-        "anim" => Some("anim(\"clip\", target, move=[(t,(dx,dy,dz)),...], rot=[(t,(rx,ry,rz)),...], scale=[(t,s|(sx,sy,sz)),...], interp=\"linear\"|\"step\"|\"smooth\")"),
+        "anim" => Some("anim(\"clip\", target, move=[(t,(dx,dy,dz)),...], rot=[(t,(rx,ry,rz)),...], scale=[(t,s|(sx,sy,sz)),...], interp=\"linear\"|\"step\"|\"smooth\"|\"ease_in\"|\"ease_out\")"),
+        "anim_couple" => Some("anim_couple(\"clip\", follower, driver, ratio=-0.5, from=\"rot\"|\"move\", to=\"rot\"|\"move\", from_axis=z, axis=z, offset=(0,0,0))"),
         "anim_clear" => Some("anim_clear(\"clip\", [a, b], steps=16)"),
         _ => None,
     }
@@ -257,12 +258,13 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         ),
         "anim" => Ok(
             "Formion-Pipe // Deterministic Rigid & Kinematic Procedural Animation:\n\
-             - `anim(\"open\", lid, rot=[(0,(0,0,0)), (1.5,(110,0,0))], move=[...], scale=[...], interp=\"linear\"|\"step\"|\"smooth\")` -> returns clip duration (s).\n\
+             - `anim(\"open\", lid, rot=[(0,(0,0,0)), (1.5,(110,0,0))], move=[...], scale=[...], interp=\"linear\"|\"step\"|\"smooth\"|\"ease_in\"|\"ease_out\")` -> returns clip duration (s).\n\
                * Target can be a named part identifier (`lid`, pivots around its `| pivot(...)`) or a hierarchical group path (`\"robot/arm\"`, moves all child parts/instances).\n\
                * Multiple `anim(\"open\", part2, ...)` calls compose synchronized tracks into the same clip; multi-turn spins (e.g. `0..360` deg) auto-subdivide cleanly for shortest-path glTF 2.0 SLERP.\n\
+             - `anim_couple(\"drive\", gear_b, gear_a, ratio=-0.5, from=\"rot\", to=\"rot\"|\"move\", from_axis=z, axis=z, offset=(0,0,0))` -> derives a synchronized mechanical follower track from an existing driver track (gear ratios, bevel-gear axis remaps, double doors, rack-and-pinion).\n\
              - `anim_clear(\"open\", [a, b], steps=16)` -> min clearance across the entire clip (`0..duration` + exact keyframes; `-1` on volumetric collision, `0` flush, `>0` clear). Composes directly with `assert anim_clear(\"open\") >= 0.5`.\n\
              - Export animated glTF 2.0: `scene=true` (MCP) / `--scene` (CLI) writes core glTF 2.0 `\"animations\"` (zero extensions, Blender/Three.js/Godot/Unity ready).\n\
-             - Headless visual storyboard PNG (zero GPU): render with `view=\"anim\"` (4-frame ISO filmstrip with shared swept camera), `view=\"anim:<clip>\"`, `view=\"anim:<clip>:front\"`, or single frame `view=\"anim@0.75\"` / `view=\"anim:<clip>@0.75\"`."
+             - Headless visual storyboard PNG (zero GPU): render with `view=\"anim\"` (4-frame ISO filmstrip with shared swept camera), `view=\"anim:<clip>\"`, `view=\"anim:<clip>:front|wire|section[:x|y|z]\"`, or single frame `view=\"anim@0.75\"` / `view=\"anim:<clip>:section@0.75\"`."
         ),
         "stdlib" => Ok(
             "Formion-Pipe // Watertight Industrial-Design Macro Library (copy-paste `def` recipes, default mm):\n\

@@ -9,12 +9,12 @@ Current status (`v0.4.6` crate line, independent Formion Core development) and p
   - BVH-localized CSG booleans with exact CDT splitting, coplanar tie-breaking, perturbation retry, and incremental self-intersection & manifold certificates.
   - Modeling operators: `bevel`, `shell`, `solidify`, `subsurf`, `extrude`, `inset`, `deform` (`bend`/`twist`/`taper`/`curve`/`lattice`), `bezier`, `nurbs`, `sweep`, `loft`, `sheet`, `revolve`, `gear`, `thread`, `text3d`, `unwrap` (LSCM UVs), `vcolor` (`COLOR_0`), `decimate` (QEM), `remesh` (Surface Nets), `bisect`, `group`, `inst`, `pivot`.
   - Deterministic Layer A craftsmanship lint (`formion lint` / `--critique`), BVH pairwise assembly contact graph, concave-safe exact clearance, and stateless kinematic sweeps (`swing_clearance`, `slide_clearance`, `check_connected`).
-  - **Deterministic procedural rigid & kinematic animation engine (`formion-core::anim`)**: named multi-track keyframe clips (`Translation`, `Rotation`, `Scale`), `Linear`/`Step`/`Smooth` interpolation, automatic multi-turn quaternion substepping with shortest-path SLERP and hemisphere alignment, pivot-relative motion, hierarchical `group(...)` propagation, `anim_clear(...)` collision verification, and standard core glTF 2.0 `"animations"` export (zero extensions).
-  - Pure-Rust software studio PNG renderer (`quad|front|back|right|left|top|iso`, explicit `--camera`, multi-frame animation storyboards `anim[:clip[:cam]]` / `anim@<t>`, and diagnostic modes `wire`, `section[:x|y|z]`, `scale`) plus dimensioned 3-view SVG blueprint drafter.
+  - **Deterministic procedural rigid & kinematic animation engine (`formion-core::anim`)**: named multi-track keyframe clips (`Translation`, `Rotation`, `Scale`), `Linear`/`Step`/`Smooth`/`EaseIn`/`EaseOut` cubic motion curves, automatic multi-turn quaternion substepping with shortest-path SLERP and hemisphere alignment, pivot-relative motion, coupled kinematic ratio drivers (`anim_couple` for gear trains, bevel drives, opposite doors, and rack-and-pinion), hierarchical `group(...)` propagation, `anim_clear(...)` collision verification, and standard core glTF 2.0 `"animations"` export (zero extensions).
+  - Pure-Rust software studio PNG renderer (`quad|front|back|right|left|top|iso`, explicit `--camera`, multi-frame animation storyboards `anim[:clip[:cam|wire|section[:x|y|z]]]` / `anim@<t>`, and per-part material-preserving diagnostic modes `wire`, `section[:x|y|z]`, `scale`) plus dimensioned 3-view SVG blueprint drafter.
   - Exporters/importers: `.glb` (PBR + UVs + `COLOR_0` + glTF 2.0 `animations`), analytic B-Rep `.step`/`.stp`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, plus `.blend` export bridge.
 - **Language & agent piloting (`formion-lang`)**:
   - `Formion-Pipe` and `Formion-DSL`, persistent scalars, `def` macros, list comprehensions, and synchronized GBNF grammar ([grammar/formion_pipe.gbnf](grammar/formion_pipe.gbnf)).
-  - Declarative transactional `assert` contracts with comparison/logical operators (`==`, `!=`, `<`, `<=`, `>`, `>=`, `and`, `or`, `not`), `grounded`, `connected`, `intersects`, `section_loops`, `section_area`, `volume`, `swing_clear`, `slide_clear`, `anim`, and `anim_clear`.
+  - Declarative transactional `assert` contracts with comparison/logical operators (`==`, `!=`, `<`, `<=`, `>`, `>=`, `and`, `or`, `not`), `grounded`, `connected`, `intersects`, `section_loops`, `section_area`, `volume`, `swing_clear`, `slide_clear`, `anim`, `anim_couple`, and `anim_clear`.
   - Lazy on-demand topic specs (`deform`, `curves`, `uv`, `normals`, `remesh`, `scene`, `assert`, `anim`, `stdlib` industrial-design recipes).
 - **Runtime surfaces & security hardening**:
   - Native CLI (`formion`, including offline `doctor [--json]` and `--time`/`--clip` pose export) and stdio MCP server (`formion-mcp`) with fail-closed `--root` / `FORMION_MCP_ROOT` symlink/junction confinement, bounded 16 MiB framing, and untrusted asset DoS/OOM caps.
@@ -31,7 +31,7 @@ Current status (`v0.4.6` crate line, independent Formion Core development) and p
 Detailed design blueprints live in [contribute/README.md](contribute/README.md):
 
 1. **Advanced Procedural Animation & Mechanism Verification**
-   - Procedural gear/cam/linkage kinematic drivers (coupled ratio tracks, smooth cubic Hermite/Bezier timing curves, animated camera paths via `--camera` frame lists).
+   - Cam/four-bar/slider-crank linkage solvers and animated camera paths via `--camera` frame lists (building on shipped `anim_couple`, cubic `ease_in`/`ease_out`, and `anim:clip:section` cutaways).
    - Continuous swept-volume collision envelopes and contact-force/clearance timelines for articulated assemblies.
    - Expanded `inspect(topic="stdlib")` mechanical/architectural recipe library and versioned parametric fixtures.
 2. **3D Printing Addon Tier 2/3** ([contribute/formion-print.md](contribute/formion-print.md))

@@ -184,6 +184,10 @@ export interface ExportOptions extends EvalOptions {
   size?: number;
   /** Camera, diagnostic, or storyboard view for PNG renders (`quad|front|back|right|left|top|iso|wire|section[:x|y|z]|scale|anim[:clip[:cam]]|anim@<t>`, default `"quad"`). */
   view?: FormionRenderView | string;
+  /** Optional animation timestamp in seconds to freeze a static posed frame before export/render. */
+  time?: number;
+  /** Optional animation clip name used with `time` or `view: "anim"`. */
+  clip?: string;
 }
 
 export interface EngineSpecOptions {

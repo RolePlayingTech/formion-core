@@ -1188,9 +1188,21 @@ fn camera_for_name(name: &str) -> Result<OrthoCam, String> {
         "left" | "l" => Ok(OrthoCam::from_dir(Vec3::new(1.0, 0.0, 0.0), Vec3::Z)),
         "top" | "t" => Ok(OrthoCam::from_dir(Vec3::new(0.0, 0.0, -1.0), Vec3::Y)),
         other => Err(format!(
-            "unknown storyboard camera '{other}' (expected iso|front|back|right|left|top)"
+            "unknown storyboard camera '{other}' (expected iso|front|back|right|left|top|wire|section[:x|y|z])"
         )),
     }
+}
+
+/// Validate a storyboard camera/diagnostic view specifier without allocating or posing geometry.
+pub fn validate_storyboard_camera(name: &str) -> Result<(), String> {
+    let lower = name.trim().to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "wire" | "wireframe" | "section" | "cutaway" | "section:x" | "section:y" | "section:z"
+    ) {
+        return Ok(());
+    }
+    camera_for_name(name).map(|_| ())
 }
 
 /// Render a multi-frame animation storyboard PNG (1..=8 frames) using a shared swept camera
@@ -1206,7 +1218,13 @@ pub fn render_storyboard_png_bytes(
     if frames.len() > 8 {
         return Err("storyboard supports at most 8 frames".into());
     }
-    let cam = camera_for_name(cam_name)?;
+    let cam_lower = cam_name.trim().to_ascii_lowercase();
+    let wireframe = matches!(cam_lower.as_str(), "wire" | "wireframe");
+    let cam = if wireframe {
+        camera_for_name("iso")?
+    } else {
+        camera_for_name(cam_name)?
+    };
     let size = size.clamp(128, 2048);
 
     // Compute shared swept projected bounds across all frames for rock-steady framing.
@@ -1242,7 +1260,7 @@ pub fn render_storyboard_png_bytes(
 
     let prepared: Vec<PreparedRenderMesh> = frames
         .iter()
-        .map(|(_, m)| prepare_render_mesh(m, false))
+        .map(|(_, m)| prepare_render_mesh(m, wireframe))
         .collect();
 
     RENDER_POOL.with(|pool| {
@@ -1416,14 +1434,14 @@ fn render_section_cutaway_png_bytes(mesh: &PolyMesh, size: usize, axis: &str) ->
     render_section_cutaway_parts_png_bytes(&[mesh], size, axis)
 }
 
-/// Render an ISO cutaway across one or more scene parts sliced independently at their shared
-/// midplane (`axis`: `"x"`, `"y"`, or `"z"`), preserving each part's own cut-cap material.
-pub fn render_section_cutaway_parts_png_bytes(
+/// Slice one or more scene parts independently along `axis` (`"x"|"y"|"z"`), either at their
+/// shared bounding-box midplane (`offset_override == None`) or an explicit `offset_override`,
+/// preserving each part's own cut-cap material.
+pub fn slice_parts_at_plane(
     parts: &[&PolyMesh],
-    size: usize,
     axis: &str,
-) -> Result<Vec<u8>, String> {
-    let size = size.clamp(128, 2048);
+    offset_override: Option<f64>,
+) -> Result<(PolyMesh, &'static str), String> {
     let non_empty: Vec<&PolyMesh> = parts
         .iter()
         .copied()
@@ -1447,15 +1465,20 @@ pub fn render_section_cutaway_parts_png_bytes(
     // - clear_inner=false keeps `n.x <= offset`, cap faces `+n`
     // - clear_inner=true  keeps `n.x >= offset`, cap faces `-n`
     let axis_norm = axis.trim().to_ascii_lowercase();
-    let (normal, offset, clear_inner, label) = match axis_norm.as_str() {
-        "x" => (Vec3::X, mid.x, false, "SECTION X"), // keep x <= mid.x, cap normal +X
-        "y" => (Vec3::Y, mid.y, true, "SECTION Y"),  // keep y >= mid.y, cap normal -Y
-        "z" => (Vec3::Z, mid.z, false, "SECTION Z"), // keep z <= mid.z, cap normal +Z
+    let (normal, default_offset, clear_inner, label) = match axis_norm.as_str() {
+        "x" => (Vec3::X, mid.x, false, "SECTION X"), // keep x <= offset, cap normal +X
+        "y" => (Vec3::Y, mid.y, true, "SECTION Y"),  // keep y >= offset, cap normal -Y
+        "z" => (Vec3::Z, mid.z, false, "SECTION Z"), // keep z <= offset, cap normal +Z
         _ => {
             return Err(format!(
                 "unknown section axis '{axis}' (expected 'x', 'y', or 'z')"
             ))
         }
+    };
+    let offset = match offset_override {
+        Some(v) if v.is_finite() => v,
+        Some(_) => return Err("section plane offset must be finite".into()),
+        None => default_offset,
     };
     let mut combined: Option<PolyMesh> = None;
     for &m in &non_empty {
@@ -1489,6 +1512,18 @@ pub fn render_section_cutaway_parts_png_bytes(
             acc
         }
     };
+    Ok((target, label))
+}
+
+/// Render an ISO cutaway across one or more scene parts sliced independently at their shared
+/// midplane (`axis`: `"x"`, `"y"`, or `"z"`), preserving each part's own cut-cap material.
+pub fn render_section_cutaway_parts_png_bytes(
+    parts: &[&PolyMesh],
+    size: usize,
+    axis: &str,
+) -> Result<Vec<u8>, String> {
+    let size = size.clamp(128, 2048);
+    let (target, label) = slice_parts_at_plane(parts, axis, None)?;
     let cam = OrthoCam::from_dir(Vec3::new(-1.0, 1.0, -0.78), Vec3::Z);
     let vp = (0, 0, size as i32, size as i32);
     render_views_to_png(&target, size, &[(label, cam, vp)], false)

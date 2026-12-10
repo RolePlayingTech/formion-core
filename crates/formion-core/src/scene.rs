@@ -595,16 +595,33 @@ impl Scene {
             (rest, None)
         };
         let mut clip_name: Option<&str> = None;
-        let mut cam_name = "iso";
+        let mut cam_name_owned: Option<String> = None;
         if let Some(after_colon) = spec_part.strip_prefix(':') {
+            if after_colon.is_empty() || after_colon.ends_with(':') {
+                return Err(SceneError::OpFailed(format!(
+                    "invalid animation view '{view}' (expected anim[:clip[:cam]][@time])"
+                )));
+            }
             let mut segs = after_colon.split(':');
             if let Some(first) = segs.next().filter(|s| !s.is_empty()) {
                 clip_name = Some(first);
             }
             if let Some(second) = segs.next().filter(|s| !s.is_empty()) {
-                cam_name = second;
-            }
-            if segs.next().is_some() {
+                if let Some(third) = segs.next() {
+                    if second.eq_ignore_ascii_case("section")
+                        && matches!(third.to_ascii_lowercase().as_str(), "x" | "y" | "z")
+                        && segs.next().is_none()
+                    {
+                        cam_name_owned = Some(format!("section:{}", third.to_ascii_lowercase()));
+                    } else {
+                        return Err(SceneError::OpFailed(format!(
+                            "invalid animation view '{view}' (expected anim[:clip[:cam]][@time])"
+                        )));
+                    }
+                } else {
+                    cam_name_owned = Some(second.to_string());
+                }
+            } else if segs.next().is_some() {
                 return Err(SceneError::OpFailed(format!(
                     "invalid animation view '{view}' (expected anim[:clip[:cam]][@time])"
                 )));
@@ -614,6 +631,7 @@ impl Scene {
                 "invalid animation view '{view}' (expected anim[:clip[:cam]][@time])"
             )));
         }
+        let cam_name = cam_name_owned.as_deref().unwrap_or("iso");
 
         if let Some(t) = time_opt {
             let cam_lower = cam_name.trim().to_ascii_lowercase();
@@ -1478,6 +1496,31 @@ impl Scene {
         &self.animations
     }
 
+    fn resolve_anim_target(
+        &self,
+        raw: &str,
+        prefer_group: bool,
+    ) -> Result<(String, bool), SceneError> {
+        let trimmed = raw.trim();
+        if !prefer_group && self.parts.contains_key(trimmed) {
+            return Ok((trimmed.to_string(), false));
+        }
+        let clean_group: String = trimmed
+            .split('/')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("/");
+        if self.has_group(&clean_group) {
+            Ok((clean_group, true))
+        } else {
+            Err(SceneError::OpFailed(format!(
+                "unknown animation target '{trimmed}' (must name an existing part [{}] or group path)",
+                self.part_list_str()
+            )))
+        }
+    }
+
     /// Add or replace an animation track in `clip_name` (validates target exists as a part or group).
     /// Returns the updated clip duration in seconds.
     pub fn add_anim_track(
@@ -1489,28 +1532,9 @@ impl Scene {
         if clip_name.is_empty() {
             return Err(SceneError::OpFailed("animation clip name must not be empty".into()));
         }
-        let is_part = !track.target_is_group && self.parts.contains_key(&track.target);
-        if is_part {
-            track.target_is_group = false;
-        } else {
-            let clean_group: String = track
-                .target
-                .split('/')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("/");
-            if self.has_group(&clean_group) {
-                track.target = clean_group;
-                track.target_is_group = true;
-            } else {
-                return Err(SceneError::OpFailed(format!(
-                    "unknown animation target '{}' (must name an existing part [{}] or group path)",
-                    track.target,
-                    self.part_list_str()
-                )));
-            }
-        }
+        let (resolved_target, is_group) = self.resolve_anim_target(&track.target, track.target_is_group)?;
+        track.target = resolved_target;
+        track.target_is_group = is_group;
         // Enforce total scene baked-sample budget before committing.
         let existing_total: usize = self
             .animations
@@ -1552,8 +1576,170 @@ impl Scene {
         Ok(dur)
     }
 
+    /// Derive a synchronized follower track inside `clip_name` coupled mechanically to an existing
+    /// `driver` track (gear ratios, bevel-gear axis remaps, opposite-swinging doors, or rack-and-pinion).
+    #[expect(clippy::too_many_arguments, reason = "explicit kinematic coupling parameters avoid ad-hoc config structs")]
+    pub fn couple_anim_track(
+        &mut self,
+        clip_name: &str,
+        follower: &str,
+        driver: &str,
+        ratio: f64,
+        driver_channel: crate::anim::AnimChannel,
+        follower_channel: crate::anim::AnimChannel,
+        driver_axis: Option<usize>,
+        follower_axis: Option<usize>,
+        offset: crate::anim::AnimCoupleOffset,
+    ) -> Result<f64, SceneError> {
+        let clip_name = clip_name.trim();
+        let follower = follower.trim();
+        let driver = driver.trim();
+        if clip_name.is_empty() || follower.is_empty() || driver.is_empty() {
+            return Err(SceneError::OpFailed(
+                "anim_couple requires non-empty clip, follower, and driver names".into(),
+            ));
+        }
+        let offset_finite = match offset {
+            crate::anim::AnimCoupleOffset::Scalar(s) => s.is_finite(),
+            crate::anim::AnimCoupleOffset::Vec3(arr) => arr.iter().all(|v| v.is_finite()),
+        };
+        if !ratio.is_finite() || !offset_finite {
+            return Err(SceneError::OpFailed(
+                "anim_couple ratio and offset must be finite".into(),
+            ));
+        }
+        if let Some(a) = driver_axis {
+            if a > 2 {
+                return Err(SceneError::OpFailed("invalid driver axis (expected x, y, or z)".into()));
+            }
+        }
+        if let Some(a) = follower_axis {
+            if a > 2 {
+                return Err(SceneError::OpFailed("invalid follower axis (expected x, y, or z)".into()));
+            }
+        }
+        let (follower_id, follower_is_group) = self.resolve_anim_target(follower, false)?;
+        let (driver_id, driver_is_group) = self.resolve_anim_target(driver, false)?;
+        if follower_id == driver_id
+            && follower_is_group == driver_is_group
+            && driver_channel == follower_channel
+        {
+            return Err(SceneError::OpFailed(format!(
+                "anim_couple cannot couple '{follower_id}' to itself on the same channel"
+            )));
+        }
+        let driver_track = {
+            let clip = self.resolve_anim_clip(Some(clip_name))?;
+            clip.tracks
+                .iter()
+                .find(|t| {
+                    t.channel == driver_channel
+                        && t.target == driver_id
+                        && t.target_is_group == driver_is_group
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    SceneError::OpFailed(format!(
+                        "anim_couple: no {} track for driver '{driver_id}' in clip '{clip_name}'",
+                        driver_channel.gltf_path()
+                    ))
+                })?
+        };
+        let dominant_driver_axis = || -> usize {
+            let mut best = 2usize;
+            let mut best_span = 0.0f64;
+            for ax in 0..3 {
+                let mut lo = f64::INFINITY;
+                let mut hi = f64::NEG_INFINITY;
+                for kf in &driver_track.keyframes {
+                    lo = lo.min(kf.value[ax]);
+                    hi = hi.max(kf.value[ax]);
+                }
+                let sp = hi - lo;
+                if sp > best_span {
+                    best_span = sp;
+                    best = ax;
+                }
+            }
+            best
+        };
+        let cross_channel = driver_channel != follower_channel;
+        let use_scalar_map = cross_channel || driver_axis.is_some() || follower_axis.is_some();
+        let src_ax = if use_scalar_map {
+            driver_axis.unwrap_or_else(dominant_driver_axis)
+        } else {
+            0
+        };
+        let dst_ax = follower_axis.unwrap_or(if cross_channel { 0 } else { src_ax });
+        let off_vec = match offset {
+            crate::anim::AnimCoupleOffset::Vec3(arr) => arr,
+            crate::anim::AnimCoupleOffset::Scalar(s) => {
+                let ax = if use_scalar_map {
+                    dst_ax
+                } else {
+                    dominant_driver_axis()
+                };
+                let mut arr = [0.0, 0.0, 0.0];
+                arr[ax] = s;
+                arr
+            }
+        };
+
+        let mut derived_kfs: Vec<crate::anim::AnimKeyframe> =
+            Vec::with_capacity(driver_track.keyframes.len());
+        for kf in &driver_track.keyframes {
+            let val = if use_scalar_map {
+                let mut v = if follower_channel == crate::anim::AnimChannel::Scale {
+                    [1.0, 1.0, 1.0]
+                } else {
+                    [0.0, 0.0, 0.0]
+                };
+                let mapped = kf.value[src_ax] * ratio;
+                let base_dst = if follower_channel == crate::anim::AnimChannel::Scale
+                    && driver_channel != crate::anim::AnimChannel::Scale
+                {
+                    1.0
+                } else {
+                    0.0
+                };
+                v[dst_ax] = base_dst + mapped + off_vec[dst_ax];
+                for ax in 0..3 {
+                    if ax != dst_ax {
+                        v[ax] += off_vec[ax];
+                    }
+                }
+                v
+            } else {
+                [
+                    kf.value[0] * ratio + off_vec[0],
+                    kf.value[1] * ratio + off_vec[1],
+                    kf.value[2] * ratio + off_vec[2],
+                ]
+            };
+            if !val.iter().all(|c| c.is_finite()) {
+                return Err(SceneError::OpFailed(format!(
+                    "anim_couple: keyframe at t={:.3}s overflowed to non-finite value",
+                    kf.time
+                )));
+            }
+            derived_kfs.push(crate::anim::AnimKeyframe {
+                time: kf.time,
+                value: val,
+            });
+        }
+        let mut derived = crate::anim::AnimTrack::new(
+            follower_id,
+            follower_channel,
+            driver_track.interp,
+            derived_kfs,
+        )
+        .map_err(SceneError::OpFailed)?;
+        derived.target_is_group = follower_is_group;
+        self.add_anim_track(clip_name, derived)
+    }
+
     fn resolve_anim_clip(&self, clip_name: Option<&str>) -> Result<&crate::anim::AnimClip, SceneError> {
-        if let Some(name) = clip_name.filter(|s| !s.trim().is_empty()) {
+        if let Some(name) = clip_name.map(str::trim).filter(|s| !s.is_empty()) {
             self.animations.get(name).ok_or_else(|| {
                 let avail = if self.animations.is_empty() {
                     "none".to_string()
@@ -1768,7 +1954,87 @@ impl Scene {
         out.ok_or(SceneError::EmptyScene)
     }
 
+    fn posed_part_meshes_with_baked(
+        &self,
+        baked: &[(&str, bool, crate::anim::AnimChannel, crate::anim::BakedTrack)],
+        t: f64,
+    ) -> Result<Vec<PolyMesh>, SceneError> {
+        if self.parts.is_empty() && self.instances.is_empty() {
+            return Err(SceneError::EmptyScene);
+        }
+        let deltas = crate::anim::evaluate_baked_at(baked, t);
+        let mut meshes: Vec<PolyMesh> = Vec::with_capacity(self.parts.len());
+        for (name, entry) in &self.parts {
+            let pivot = crate::export_opts::effective_pivot(&entry.mesh, &self.export_settings);
+            let part_delta = deltas.parts.get(name.as_str()).copied();
+            let anc_deltas: Vec<Trs> = self
+                .part_groups
+                .get(name)
+                .map(|g| {
+                    crate::anim::ancestor_group_paths(g)
+                        .into_iter()
+                        .filter_map(|p| deltas.groups.get(p.as_str()).copied())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if part_delta.is_some_and(|d| !d.is_finite())
+                || anc_deltas.iter().any(|d| !d.is_finite())
+            {
+                return Err(SceneError::OpFailed(format!(
+                    "animation transform for part '{name}' at t={t:.3}s produced non-finite values"
+                )));
+            }
+            let posed = crate::anim::apply_pose_to_mesh(&entry.mesh, pivot, part_delta, &anc_deltas);
+            if !posed.verts.iter().all(|v| v.is_finite()) {
+                return Err(SceneError::OpFailed(format!(
+                    "animation pose for part '{name}' at t={t:.3}s overflowed to non-finite coordinates"
+                )));
+            }
+            meshes.push(posed);
+        }
+        for inst_list in self.instances.values() {
+            for inst in inst_list {
+                if !inst.trs.is_finite() {
+                    return Err(SceneError::OpFailed(format!(
+                        "instance '{}' has non-finite transform",
+                        inst.name
+                    )));
+                }
+                let mut world = inst.trs.transform_mesh(&inst.mesh);
+                if let Some(ref g) = inst.group {
+                    for p in crate::anim::ancestor_group_paths(g) {
+                        if let Some(&anc) = deltas.groups.get(p.as_str()) {
+                            if !anc.is_finite() {
+                                return Err(SceneError::OpFailed(format!(
+                                    "animation transform for instance '{}' at t={t:.3}s produced non-finite values",
+                                    inst.name
+                                )));
+                            }
+                            if !anc.is_identity() {
+                                world = anc.transform_mesh(&world);
+                            }
+                        }
+                    }
+                }
+                if !world.verts.iter().all(|v| v.is_finite()) {
+                    return Err(SceneError::OpFailed(format!(
+                        "animation pose for instance '{}' at t={t:.3}s overflowed to non-finite coordinates",
+                        inst.name
+                    )));
+                }
+                meshes.push(world);
+            }
+        }
+        if meshes.is_empty() {
+            Err(SceneError::EmptyScene)
+        } else {
+            Ok(meshes)
+        }
+    }
+
     /// Render a multi-frame animation storyboard PNG (`frames` in 1..=8) with a shared swept camera.
+    /// Supports standard cameras (`iso|front|back|right|left|top`), `wire`, and per-part cutaway
+    /// storyboards (`section|cutaway|section:x|section:y|section:z`) sliced at a shared swept midplane.
     pub fn render_storyboard_png_bytes(
         &self,
         clip_name: Option<&str>,
@@ -1776,10 +2042,51 @@ impl Scene {
         frames: usize,
         cam: &str,
     ) -> Result<Vec<u8>, SceneError> {
+        crate::render::validate_storyboard_camera(cam).map_err(SceneError::OpFailed)?;
         let clip = self.resolve_anim_clip(clip_name)?;
         let baked = clip.bake_all();
         let dur = clip.duration();
         let n = frames.clamp(1, 8);
+        let cam_lower = cam.trim().to_ascii_lowercase();
+        let section_axis = match cam_lower.as_str() {
+            "section" | "cutaway" | "section:z" => Some("z"),
+            "section:x" => Some("x"),
+            "section:y" => Some("y"),
+            _ => None,
+        };
+        if let Some(axis) = section_axis {
+            let mut posed_frames: Vec<(String, Vec<PolyMesh>)> = Vec::with_capacity(n);
+            let mut swept_bb = crate::math::Aabb::empty();
+            for i in 0..n {
+                let t = if n <= 1 || dur <= 1e-12 {
+                    0.0
+                } else {
+                    dur * (i as f64) / ((n - 1) as f64)
+                };
+                let parts = self.posed_part_meshes_with_baked(&baked, t)?;
+                for m in &parts {
+                    for &v in &m.verts {
+                        swept_bb.include(v);
+                    }
+                }
+                posed_frames.push((format!("T={t:.2}S"), parts));
+            }
+            let mid = swept_bb.min * 0.5 + swept_bb.max * 0.5;
+            let shared_offset = match axis {
+                "x" => mid.x,
+                "y" => mid.y,
+                _ => mid.z,
+            };
+            let mut frame_meshes: Vec<(String, PolyMesh)> = Vec::with_capacity(n);
+            for (label, parts) in &posed_frames {
+                let refs: Vec<&PolyMesh> = parts.iter().collect();
+                let (sliced, _) = crate::render::slice_parts_at_plane(&refs, axis, Some(shared_offset))
+                    .map_err(SceneError::OpFailed)?;
+                frame_meshes.push((label.clone(), sliced));
+            }
+            return crate::render::render_storyboard_png_bytes(&frame_meshes, size, "iso")
+                .map_err(SceneError::OpFailed);
+        }
         let mut frame_meshes: Vec<(String, PolyMesh)> = Vec::with_capacity(n);
         for i in 0..n {
             let t = if n <= 1 || dur <= 1e-12 {

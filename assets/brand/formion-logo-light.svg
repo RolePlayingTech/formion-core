@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 590 128" width="590" height="128" role="img" aria-label="Formion Core logo">
+  <defs>
+    <linearGradient id="bgHexL" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="rimGradL" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284C7" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#0EA5E9" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#059669" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="topFacetL" x1="32" y1="22" x2="96" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE"/>
+      <stop offset="45%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="spineFacetL" x1="34" y1="34" x2="56" y2="98" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0369A1"/>
+    </linearGradient>
+    <linearGradient id="frontFacetL" x1="48" y1="26" x2="94" y2="98" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#0C4A6E"/>
+    </linearGradient>
+    <linearGradient id="coreEmeraldTopL" x1="56" y1="54" x2="94" y2="70" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A7F3D0"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="coreEmeraldL" x1="56" y1="60" x2="94" y2="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="wordAccentL" x1="400" y1="30" x2="545" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(8, 0)">
+    <polygon points="64,6 114.2,35 114.2,93 64,122 13.8,93 13.8,35" fill="url(#bgHexL)" stroke="url(#rimGradL)" stroke-width="2.5" stroke-linejoin="round"/>
+    <g stroke="#38BDF8" stroke-opacity="0.14" stroke-width="1" fill="none">
+      <line x1="64" y1="6" x2="64" y2="64"/>
+      <line x1="13.8" y1="93" x2="64" y2="64"/>
+      <line x1="114.2" y1="93" x2="64" y2="64"/>
+      <polygon points="64,18 103.8,41 103.8,87 64,110 24.2,87 24.2,41" stroke-dasharray="3 3"/>
+    </g>
+    <!-- Watertight 3D Isometric F-Monolith (exact orthographic projection) -->
+    <polygon points="64.24,63.59 82.49,53.05 70.71,46.25 52.46,56.79" fill="url(#coreEmeraldTopL)"/>
+    <polygon points="64.24,75.15 82.49,64.61 82.49,53.05 64.24,63.59" fill="url(#coreEmeraldL)"/>
+    <polygon points="52.46,104.39 52.46,48.63 40.68,41.83 40.68,97.59" fill="url(#spineFacetL)"/>
+    <polygon points="52.46,48.63 89.56,27.21 77.78,20.41 40.68,41.83" fill="url(#topFacetL)"/>
+    <polygon points="52.46,104.39 64.24,97.59 64.24,54.75 89.56,40.13 89.56,27.21 52.46,48.63" fill="url(#frontFacetL)"/>
+    <!-- Crisp CAD crease highlights -->
+    <polyline points="40.68,41.83 52.46,48.63 89.56,27.21" fill="none" stroke="#E0F2FE" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="52.46" y1="48.63" x2="52.46" y2="104.39" stroke="#7DD3FC" stroke-opacity="0.75" stroke-width="1.25" stroke-linecap="round"/>
+    <polyline points="64.24,63.59 82.49,53.05" fill="none" stroke="#D1FAE5" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Outer datum vertices -->
+    <circle cx="64" cy="6" r="2.6" fill="#38BDF8"/>
+    <circle cx="114.2" cy="93" r="2.6" fill="#10B981"/>
+    <circle cx="13.8" cy="93" r="2.6" fill="#38BDF8"/>
+  </g>
+  <text x="150" y="68" font-family="'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif" font-size="44" font-weight="800" letter-spacing="3.2" fill="#0F172A">FORMION</text>
+  <text x="410" y="68" font-family="'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif" font-size="44" font-weight="400" letter-spacing="3.5" fill="url(#wordAccentL)">CORE</text>
+  <line x1="152" y1="83" x2="564" y2="83" stroke="#0284C7" stroke-opacity="0.30" stroke-width="1.25"/>
+  <text x="152" y="103" font-family="'Consolas', 'JetBrains Mono', ui-monospace, monospace" font-size="13.5" font-weight="600" letter-spacing="1.75" fill="#475569">PURE-RUST 3D &amp; ANIMATION ENGINE FOR AI AGENTS</text>
+</svg>
