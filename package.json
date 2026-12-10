@@ -1,0 +1,93 @@
+{
+  "name": "formion-core",
+  "version": "0.4.6",
+  "description": "Formion Core — lightweight pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM library, and MCP server.",
+  "author": "roleplayingtech",
+  "type": "module",
+  "main": "./lib/index.mjs",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "workerd": "./lib/workerd.mjs",
+      "edge-light": "./lib/edge.mjs",
+      "fastly": "./lib/edge.mjs",
+      "browser": "./lib/edge.mjs",
+      "node": "./lib/index.mjs",
+      "default": "./lib/index.mjs"
+    },
+    "./edge": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/edge.mjs"
+    },
+    "./workerd": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/workerd.mjs"
+    },
+    "./formion.wasm": {
+      "types": "./lib/wasm.d.ts",
+      "default": "./wasm/sculta.wasm"
+    },
+    "./sculta.wasm": {
+      "types": "./lib/wasm.d.ts",
+      "default": "./wasm/sculta.wasm"
+    },
+    "./wasm": {
+      "types": "./lib/wasm.d.ts",
+      "default": "./wasm/sculta.wasm"
+    },
+    "./wasm/sculta.wasm": "./wasm/sculta.wasm"
+  },
+  "bin": {
+    "formion-core": "./bin/sculta.mjs",
+    "formion-mcp": "./bin/sculta-mcp.mjs",
+    "sculta": "./bin/sculta.mjs",
+    "sculta-mcp": "./bin/sculta-mcp.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "wasm/",
+    "docs/",
+    "SKILL.md",
+    "AGENTS.md",
+    "llms.txt",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "test": "node tests/npm_smoke.mjs"
+  },
+  "keywords": [
+    "formion",
+    "formion-core",
+    "3d",
+    "cad",
+    "brep",
+    "csg",
+    "blender",
+    "mcp",
+    "ai-agents",
+    "llm",
+    "glb",
+    "step",
+    "3mf",
+    "stl",
+    "wasm",
+    "rust",
+    "sculta"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/roleplayingtech/formion-core.git"
+  },
+  "homepage": "https://github.com/roleplayingtech/formion-core#readme",
+  "bugs": {
+    "url": "https://github.com/roleplayingtech/formion-core/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {}
+}
